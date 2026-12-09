@@ -108,6 +108,60 @@ const RATE_KEY = 'jizhang-rate';
 // 汇率超过 6 小时就重新获取一次（毫秒：6 小时 × 60 分 × 60 秒 × 1000）
 const RATE_MAX_AGE = 6 * 60 * 60 * 1000;
 
+// ---- AI 智能录入（用 Anthropic 的 Claude 识别一句话或图片）----
+// 密钥在 localStorage 里存放的名字。它单独存放，不放进备份文件
+const AI_KEY_STORAGE = 'jizhang-ai-key';
+// Claude 接口的网址
+const AI_URL = 'https://api.anthropic.com/v1/messages';
+// 用哪个模型：Claude Opus 5.5 最聪明。想更便宜可以改成 'claude-haiku-5-5'（便宜很多，但更容易认错）
+const AI_MODEL = 'claude-opus-5-5';
+// 接口版本号（Anthropic 规定每次请求都要写）
+const AI_API_VERSION = '2026-10-21';
+// 最多等 AI 多久（毫秒）：90 秒
+const AI_TIMEOUT = 90 * 1000;
+// 图片发送前缩小到长边不超过多少像素：省流量、省钱，账单上的字也还看得清
+const AI_IMAGE_MAX_SIDE = 1800;
+// AI 可能拿不准的字段，以及显示给用户看的名字
+const AI_UNSURE_NAMES = {
+  type: '支出还是收入',
+  amount: '金额',
+  currency: '币种',
+  date: '日期',
+  category: '分类',
+  payment: '账户',
+};
+const AI_UNSURE_FIELDS = Object.keys(AI_UNSURE_NAMES);
+
+// 告诉 AI 每个分类是什么意思（新加的分类在这里补一句说明，AI 会认得更准）
+const AI_CATEGORY_HINTS = {
+  '买菜': '超市、菜市场买的食材和日常食品',
+  '餐饮': '在外面吃饭、外卖、食堂',
+  '零食饮料': '奶茶、咖啡、零食、饮料',
+  '交通': '地铁、公交、火车、打车、加油、共享单车',
+  '日用品': '纸巾、清洁用品、洗护用品等生活杂货',
+  '洗衣': '洗衣房、自助洗衣机、烘干、洗衣液',
+  '服饰美容': '衣服鞋包、化妆护肤、理发',
+  '医疗健康': '看病、药店、医保、体检',
+  '学习': '书本文具、课程、学费、打印',
+  '娱乐': '电影、游戏、演出、运动健身',
+  '旅行': '机票火车票、酒店、景点门票',
+  '通讯网费': '手机套餐、宽带、会员订阅',
+  '数码电器': '手机电脑、耳机、小家电',
+  '人情礼物': '送礼、给别人发红包、请客',
+  '转账': '转给别人的钱：给家人、还朋友钱、微信转账给别人',
+  '房租/固定支出': '房租、水电燃气、保险等每月固定的钱',
+  '其他': '以上都不合适时',
+  '转账收入': '别人转给我的钱：家人给的生活费、朋友还钱、微信收款、退款',
+  '红包': '收到的微信红包、节日红包',
+};
+
+// 告诉 AI 每个账户是什么
+const AI_PAYMENT_HINTS = {
+  'SG银行卡': '法国兴业银行（Société Générale）的借记卡，欧元账户；在法国刷卡、Apple Pay、CB 卡付款最常用',
+  '微信支付': '微信付款、微信转账、微信红包，多数是人民币',
+  'VISA卡': '中国银行的 VISA 信用卡副卡；提到 VISA、中行、信用卡时用它',
+};
+
 // 每个页面的标题
 const PAGE_TITLES = {
   add: '记一笔',
@@ -143,6 +197,20 @@ const els = {
   submitBtn: document.getElementById('submit-btn'),
   cancelBtn: document.getElementById('cancel-btn'),
   addSummary: document.getElementById('add-summary'),
+  // 记一笔页的 AI 卡片
+  aiCard: document.getElementById('ai-card'),
+  aiSetup: document.getElementById('ai-setup'),
+  aiSetupBtn: document.getElementById('ai-setup-btn'),
+  aiPanel: document.getElementById('ai-panel'),
+  aiText: document.getElementById('ai-text'),
+  aiFile: document.getElementById('ai-file'),
+  aiPhotoBtn: document.getElementById('ai-photo-btn'),
+  aiPreview: document.getElementById('ai-preview'),
+  aiPreviewImg: document.getElementById('ai-preview-img'),
+  aiRemoveImage: document.getElementById('ai-remove-image'),
+  aiBtn: document.getElementById('ai-btn'),
+  aiStatus: document.getElementById('ai-status'),
+  aiResults: document.getElementById('ai-results'),
   // 明细
   listContainer: document.getElementById('list-container'),
   // 统计
@@ -158,6 +226,11 @@ const els = {
   bankBody: document.getElementById('bank-body'),
   // 设置
   settingsForm: document.getElementById('settings-form'),
+  aiKeyForm: document.getElementById('ai-key-form'),
+  aiKey: document.getElementById('ai-key'),
+  aiKeyStatus: document.getElementById('ai-key-status'),
+  aiKeyError: document.getElementById('ai-key-error'),
+  aiKeyDelete: document.getElementById('ai-key-delete'),
   bankStart: document.getElementById('bank-start'),
   bankEndHint: document.getElementById('bank-end-hint'),
   bankInitial: document.getElementById('bank-initial'),
@@ -619,6 +692,8 @@ function resetForm() {
   els.formError.textContent = '';
   els.submitBtn.textContent = '记一笔';
   els.cancelBtn.hidden = true;
+  renderAiCard(); // 不在修改记录了，AI 卡片重新显示
+  setAiStatus(''); // 上一次 AI 的提示（比如“已填到下面的表格里”）用不着了
   if (document.getElementById('page-add').classList.contains('active')) {
     els.pageTitle.textContent = PAGE_TITLES.add;
   }
@@ -690,11 +765,8 @@ function handleSubmit(event) {
   }
 }
 
-// 开始修改某一笔记录：把它的内容填进表单，然后切到“记一笔”页
-function startEdit(id) {
-  const record = data.records.find((r) => r.id === id);
-  if (!record) return;
-  editingId = id;
+// 把一笔记录的内容填进表单（修改记录、AI 识别的结果都用它）
+function fillForm(record) {
   const type = isIncome(record) ? 'income' : 'expense';
   setRadio('type', type);
   applyType(type); // 先换成对应的分类按钮，下面才能选中原来的分类
@@ -706,8 +778,17 @@ function startEdit(id) {
   els.note.value = record.note;
   renderAmountHint();
   els.formError.textContent = '';
+}
+
+// 开始修改某一笔记录：把它的内容填进表单，然后切到“记一笔”页
+function startEdit(id) {
+  const record = data.records.find((r) => r.id === id);
+  if (!record) return;
+  editingId = id;
+  fillForm(record);
   els.submitBtn.textContent = '保存修改';
   els.cancelBtn.hidden = false;
+  renderAiCard(); // 修改记录时把 AI 卡片藏起来
   showPage('add');
 }
 
@@ -1163,6 +1244,7 @@ function renderSettings() {
   els.settingsError.textContent = '';
   els.recordCount.textContent = `目前一共有 ${data.records.length} 笔记录。`;
   renderRateText();
+  renderAiKeySettings();
 }
 
 // 设置页显示当前汇率
@@ -1292,7 +1374,564 @@ async function importData(file) {
 }
 
 // ---------------------------------------------------------
-// 11. 检查网页有没有新版本
+// 11. AI 智能录入
+// ---------------------------------------------------------
+// 用法：在“记一笔”页最上面打一句话，或者选一张小票 / 付款截图 / 账单截图，点“识别”。
+// 网页把这句话（或图片）发给 Anthropic 的 Claude，Claude 按我们规定的格式返回识别结果：
+//   - 只有一笔：直接填进下面的表格，用户检查后自己点“记一笔”
+//   - 有好几笔：列成清单，用户勾选后一起保存
+// AI 只负责“填”，不会自动保存，所以认错了也不会弄乱账本。
+//
+// 关于隐私：只有这次输入的那句话 / 那张图片，加上分类名、账户名和今天的日期会发给 Anthropic；
+// 账本里已有的记录不会发送。没填密钥时这一段代码完全不会联网。
+//
+// 关于密钥：Claude 接口要用“API 密钥”证明是谁在用、找谁收费。
+// 密钥由用户自己在“设置”里填，只存在这台手机的 localStorage 里，不写在代码里，也不放进备份文件。
+
+let aiImage = null;     // 选好的图片（已经缩小、转成 JPEG），没选时是 null
+let aiCandidates = [];  // 识别出好几笔时，等用户勾选的清单
+
+// 读出 / 保存 / 删除密钥
+function loadAiKey() {
+  try {
+    return localStorage.getItem(AI_KEY_STORAGE) || '';
+  } catch (err) {
+    return '';
+  }
+}
+
+function saveAiKey(key) {
+  try {
+    localStorage.setItem(AI_KEY_STORAGE, key);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+function removeAiKey() {
+  try {
+    localStorage.removeItem(AI_KEY_STORAGE);
+  } catch (err) {
+    // 删不掉也没关系
+  }
+}
+
+// 密钥只显示开头和最后 4 位，比如 “sk-ant-…a1b2”，免得被旁边的人看到
+function maskKey(key) {
+  return `sk-ant-…${key.slice(-4)}`;
+}
+
+// 根据有没有密钥、是不是在修改记录，决定 AI 卡片显示什么
+function renderAiCard() {
+  const hasKey = Boolean(loadAiKey());
+  els.aiCard.hidden = Boolean(editingId); // 修改记录时不显示
+  els.aiSetup.hidden = hasKey;            // 没密钥：显示“去设置”
+  els.aiPanel.hidden = !hasKey;           // 有密钥：显示输入框
+}
+
+// 设置页：显示密钥的状态
+function renderAiKeySettings() {
+  const key = loadAiKey();
+  els.aiKeyStatus.textContent = key ? `已保存：${maskKey(key)}` : '还没有填写';
+  els.aiKeyDelete.hidden = !key;
+}
+
+// 设置页：点“保存密钥”
+function handleAiKeySubmit(event) {
+  event.preventDefault();
+  // 去掉复制时可能带上的空格、换行
+  const key = els.aiKey.value.replace(/\s/g, '');
+  if (!key.startsWith('sk-ant-') || key.length < 20) {
+    els.aiKeyError.textContent = '密钥一般以 sk-ant- 开头、很长一串，请检查有没有复制完整';
+    return;
+  }
+  if (!saveAiKey(key)) {
+    els.aiKeyError.textContent = '保存失败，手机存储空间可能不够了';
+    return;
+  }
+  els.aiKeyError.textContent = '';
+  els.aiKey.value = '';
+  renderAiKeySettings();
+  renderAiCard();
+  showToast('已保存密钥');
+}
+
+// 设置页：点“删除密钥”
+function handleAiKeyDelete() {
+  if (!confirm('确定删除保存在这台手机上的 AI 密钥吗？\n删除后就不能用 AI 智能录入了，记账数据不受影响。')) return;
+  removeAiKey();
+  aiCandidates = [];
+  renderAiResults();
+  setAiStatus('');
+  renderAiKeySettings();
+  renderAiCard();
+  showToast('已删除密钥');
+}
+
+// AI 卡片下面的提示文字。kind：'' 普通，'ok' 成功，'error' 出错（红字）
+function setAiStatus(text, kind = '') {
+  els.aiStatus.textContent = text;
+  els.aiStatus.className = kind ? `ai-status ${kind}` : 'ai-status';
+}
+
+// 识别中：按钮变灰、不能重复点
+function setAiBusy(busy) {
+  els.aiBtn.disabled = busy;
+  els.aiPhotoBtn.disabled = busy;
+  els.aiBtn.textContent = busy ? '识别中…' : '识别';
+}
+
+// 告诉 AI 怎么做的“说明书”（系统提示词）。
+// 分类、账户都从上面的常量生成，以后加了分类不用改这里
+function buildAiSystemPrompt() {
+  const describe = (names, hints) => names.map((name) => `- ${name}：${hints[name] || ''}`);
+  return [
+    '你是一个记账助手。用户会给你一句话，或者一张小票、付款页面、银行或微信账单的照片或截图。',
+    '请找出里面每一笔收入或支出，按要求的 JSON 格式返回。',
+    '',
+    '背景：用户在法国生活，平时花欧元（EUR），有时通过微信用人民币（CNY）。',
+    '',
+    '账户（payment：支出时是用什么付的，收入时是钱进了哪里）：',
+    ...describe(PAYMENTS, AI_PAYMENT_HINTS),
+    '',
+    '支出分类（type 为 expense 时只能用这些）：',
+    ...describe(CATEGORIES, AI_CATEGORY_HINTS),
+    '',
+    '收入分类（type 为 income 时只能用这些）：',
+    ...describe(INCOME_CATEGORIES, AI_CATEGORY_HINTS),
+    '',
+    '规则：',
+    '1. 每笔交易单独一条。一句话里说了几笔就返回几条；账单截图里每一行交易各一条，跳过失败、已关闭、已全额退款的交易。',
+    '2. type：花出去的钱是 expense；别人转给用户、用户收到的钱（收款、收到红包、退款）是 income。',
+    '3. amount：正数，就是原来那种钱的金额，不要换算。绝对不要编造金额；看不清或没写金额的那笔不要返回。',
+    '4. currency：说了“欧 / € / EUR”用 EUR；说了“元 / 块 / ¥ / 人民币 / RMB”或截图里是人民币用 CNY；都没说时用 EUR，并把 currency 写进 unsure。',
+    '5. date：格式 YYYY-MM-DD。用户消息开头会给出今天的日期，按它换算“今天、昨天、前天、上周五、12月3号”等；没说日期就用今天；截图上有日期就用截图上的。只写了月和日时，取不晚于今天的最近那一年。',
+    '6. payment：按用户说的或截图上显示的；没有任何线索时，欧元用 SG银行卡、人民币用 微信支付，并把 payment 写进 unsure。',
+    '7. category：选最贴切的；拿不准时选最可能的那个，并把 category 写进 unsure。',
+    '8. note：用中文简短写是什么、在哪里（20 个字以内），比如“超市买菜”“和同学吃火锅”；没有可写的就用空字符串。',
+    '9. unsure：列出你拿不准、靠猜的字段名；都确定时是空数组。',
+    '10. message：给用户的一句简短中文说明，比如“识别出 3 笔”；找不到任何收支时 records 为空数组，message 说明原因。',
+  ].join('\n');
+}
+
+// 规定 AI 必须按什么格式回答（JSON Schema）。
+// 用了“结构化输出”功能，Claude 的回答一定符合这个格式，程序才好读
+function buildAiSchema() {
+  return {
+    type: 'object',
+    properties: {
+      records: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            type: { type: 'string', enum: TYPE_CODES },
+            amount: { type: 'number' },
+            currency: { type: 'string', enum: CURRENCY_CODES },
+            date: { type: 'string', format: 'date' },
+            category: { type: 'string', enum: [...CATEGORIES, ...INCOME_CATEGORIES] },
+            payment: { type: 'string', enum: PAYMENTS },
+            note: { type: 'string' },
+            unsure: { type: 'array', items: { type: 'string', enum: AI_UNSURE_FIELDS } },
+          },
+          required: ['type', 'amount', 'currency', 'date', 'category', 'payment', 'note', 'unsure'],
+          additionalProperties: false,
+        },
+      },
+      message: { type: 'string' },
+    },
+    required: ['records', 'message'],
+    additionalProperties: false,
+  };
+}
+
+// 接口出错时，按状态码给出中文提示（状态码的意思见 Anthropic 文档）
+function aiErrorMessage(status, body) {
+  const apiMessage = body && body.error && typeof body.error.message === 'string' ? body.error.message : '';
+  const detail = apiMessage ? `\n（接口原话：${apiMessage}）` : '';
+  if (status === 401) {
+    return `密钥不对或已经失效，请到“设置”里重新填写。如果确定密钥没错，可能是你的 Anthropic 帐号设置不允许从网页直接调用。${detail}`;
+  }
+  if (status === 402) return `AI 帐号余额不足，请到 platform.claude.com 充值后再试。${detail}`;
+  if (status === 403) return `这个密钥没有使用权限，请检查 Anthropic 帐号的设置。${detail}`;
+  if (status === 404) return `你的帐号暂时用不了 ${AI_MODEL} 这个模型。${detail}`;
+  if (status === 413) return '图片太大了，换一张小一点的试试。';
+  if (status === 429) return `用得太频繁，或者到了帐号的每月花费上限，请稍后再试。${detail}`;
+  if (status >= 500) return 'AI 服务暂时繁忙，请过一会儿再试。';
+  return `AI 出错了（错误码 ${status}）。${detail}`;
+}
+
+// 把文字（和图片）发给 Claude，返回它按格式写好的结果 { records: [...], message }。
+// 出错时“抛出”一个带中文说明的错误
+async function callClaude(text, image) {
+  const today = todayString();
+  const weekday = WEEKDAYS[parseDate(today).getDay()];
+
+  // 发给 AI 的内容：先放图片（如果有），再放文字
+  const content = [];
+  if (image) {
+    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.data } });
+  }
+  content.push({
+    type: 'text',
+    text: `今天是 ${today}（${weekday}）。\n${text ? `用户输入：${text}` : '请识别这张图片里的收支。'}`,
+  });
+
+  const request = {
+    model: AI_MODEL,
+    max_tokens: 16000,
+    system: buildAiSystemPrompt(),
+    messages: [{ role: 'user', content }],
+    output_config: {
+      // 思考的认真程度：只有文字时用 low（快），有图片时用 medium（账单图片要看仔细）
+      effort: image ? 'medium' : 'low',
+      format: { type: 'json_schema', schema: buildAiSchema() },
+    },
+    // 万一这个模型的安全检查拒绝处理，让服务器自动换一个模型再试
+    fallbacks: 'default',
+  };
+
+  // AbortController：超过 AI_TIMEOUT 还没回来就放弃
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), AI_TIMEOUT);
+  let response;
+  let raw;
+  try {
+    response = await fetch(AI_URL, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': loadAiKey(),
+        'anthropic-version': AI_API_VERSION,
+        // 允许从网页（浏览器）里直接调用接口。密钥是用户自己填在自己手机上的，所以可以这样用
+        'anthropic-dangerous-direct-browser-access': 'true',
+        // 打开上面 fallbacks（自动换模型）这个功能
+        'anthropic-beta': 'server-side-fallback-2026-07-01',
+      },
+      body: JSON.stringify(request),
+      signal: controller.signal,
+    });
+    raw = await response.text();
+  } catch (err) {
+    throw new Error(err.name === 'AbortError' ? 'AI 等了太久没有回应，请稍后再试' : '联网失败，请检查网络后再试');
+  } finally {
+    clearTimeout(timer);
+  }
+
+  let body = null;
+  try {
+    body = JSON.parse(raw);
+  } catch (err) {
+    // 不是 JSON（比如网关错误页面），下面按状态码处理
+  }
+  if (!response.ok) throw new Error(aiErrorMessage(response.status, body));
+  if (!body) throw new Error('AI 返回的内容看不懂，请再试一次');
+
+  // stop_reason 说明 AI 为什么停下：refusal 是拒绝处理，max_tokens 是写到上限没写完
+  if (body.stop_reason === 'refusal') throw new Error('AI 没有处理这次的内容，换个说法或换张图片再试试');
+  if (body.stop_reason === 'max_tokens') throw new Error('内容太多，AI 没写完。请一次少识别几笔，比如把截图裁小一点');
+
+  // 结果在最后一个文字块里（前面可能还有“思考”块、换模型的标记块）
+  const texts = (body.content || []).filter((block) => block.type === 'text');
+  if (texts.length === 0) throw new Error('AI 没有返回结果，请再试一次');
+  try {
+    return JSON.parse(texts[texts.length - 1].text);
+  } catch (err) {
+    throw new Error('AI 返回的格式不对，请再试一次');
+  }
+}
+
+// 日期文字格式对、而且是真实存在的日期（比如 2026-02-30 就不行）
+function isRealDate(text) {
+  return isDateString(text) && dateToString(parseDate(text)) === text;
+}
+
+// 检查、整理 AI 给的一笔记录。AI 偶尔会出错，所以不能直接相信它。
+// 金额或日期不对的直接丢掉（返回 null）；其他小问题帮它改正，并标成“不确定”提醒用户看一眼
+function cleanAiRecord(r) {
+  if (!r || typeof r !== 'object') return null;
+  const amount = toCents(Number(r.amount)) / 100;
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  if (!isRealDate(r.date)) return null;
+
+  const unsure = new Set(Array.isArray(r.unsure) ? r.unsure.filter((f) => AI_UNSURE_FIELDS.includes(f)) : []);
+  const type = TYPE_CODES.includes(r.type) ? r.type : 'expense';
+  if (type !== r.type) unsure.add('type');
+  let category = r.category;
+  if (!categoriesOf(type).includes(category)) {
+    // 分类和“支出 / 收入”对不上：换成最常用的那个，并提醒用户
+    category = type === 'income' ? INCOME_CATEGORIES[0] : '其他';
+    unsure.add('category');
+  }
+  let currency = r.currency;
+  if (!CURRENCY_CODES.includes(currency)) {
+    currency = 'EUR';
+    unsure.add('currency');
+  }
+  let payment = r.payment;
+  if (!PAYMENTS.includes(payment)) {
+    payment = BANK_CARD;
+    unsure.add('payment');
+  }
+
+  return {
+    type,
+    amount,
+    currency,
+    date: r.date,
+    category,
+    payment,
+    note: typeof r.note === 'string' ? r.note.trim().slice(0, 100) : '',
+    unsure: AI_UNSURE_FIELDS.filter((f) => unsure.has(f)), // 按固定顺序排好
+  };
+}
+
+// 把“不确定”的字段名写成中文，比如 “付款方式、日期”
+function unsureText(r) {
+  return r.unsure
+    .map((f) => (f === 'payment' ? TYPE_TEXT[r.type].paymentLabel : AI_UNSURE_NAMES[f]))
+    .join('、');
+}
+
+// 账本里是不是已经有一笔一样的（同一天、同类型、同金额、同币种）——可能是重复记了
+function looksDuplicate(r) {
+  return data.records.some((x) =>
+    x.date === r.date &&
+    (isIncome(x) ? 'income' : 'expense') === r.type &&
+    x.currency === r.currency &&
+    toCents(x.amount) === toCents(r.amount)
+  );
+}
+
+// 读一张图片：缩小到长边不超过 AI_IMAGE_MAX_SIDE，转成 JPEG。
+// 返回 { dataUrl（给缩略图用）, data（去掉开头的纯 base64，发给 AI 用） }
+function prepareImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, AI_IMAGE_MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+      const width = Math.max(1, Math.round(img.naturalWidth * scale));
+      const height = Math.max(1, Math.round(img.naturalHeight * scale));
+      // canvas 是网页里的“画布”：把图片按新尺寸画上去，再导出成 JPEG
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; // 透明的 PNG 截图垫上白底
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      resolve({ dataUrl, data: dataUrl.slice(dataUrl.indexOf(',') + 1), width, height });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('这张图片打不开，换一张试试'));
+    };
+    img.src = url;
+  });
+}
+
+// 选好图片后：缩小、显示缩略图
+async function handleAiFile() {
+  const file = els.aiFile.files[0];
+  els.aiFile.value = ''; // 清空，下次选同一张图片也能触发
+  if (!file) return;
+  try {
+    aiImage = await prepareImage(file);
+    els.aiPreviewImg.src = aiImage.dataUrl;
+    els.aiPreview.hidden = false;
+    setAiStatus('');
+  } catch (err) {
+    setAiImage(null);
+    setAiStatus(err.message, 'error');
+  }
+}
+
+// 去掉选好的图片
+function setAiImage(image) {
+  aiImage = image;
+  els.aiPreview.hidden = !image;
+  if (!image) els.aiPreviewImg.removeAttribute('src');
+}
+
+// 点“识别”
+async function handleAiSubmit() {
+  const text = els.aiText.value.trim();
+  if (!text && !aiImage) {
+    setAiStatus('先打一句话，或者选一张图片', 'error');
+    return;
+  }
+  aiCandidates = [];
+  renderAiResults();
+  setAiBusy(true);
+  setAiStatus('识别中，一般要几秒钟…');
+  try {
+    const result = await callClaude(text, aiImage);
+    const rawRecords = Array.isArray(result.records) ? result.records : [];
+    const cleaned = rawRecords.map(cleanAiRecord).filter(Boolean);
+    const dropped = rawRecords.length - cleaned.length;
+    const droppedText = dropped > 0 ? `\n有 ${dropped} 笔的金额或日期不对，已跳过。` : '';
+
+    if (cleaned.length === 0) {
+      const reason = typeof result.message === 'string' && result.message ? result.message : '没有找到可以记账的内容';
+      setAiStatus(reason + droppedText, 'error');
+      return;
+    }
+
+    // 识别成功：清空输入框和图片，准备下一次
+    els.aiText.value = '';
+    setAiImage(null);
+
+    if (cleaned.length === 1) {
+      // 只有一笔：填进下面的表格，让用户检查后自己点“记一笔”
+      const r = cleaned[0];
+      fillForm(r);
+      let message = '✓ 已填到下面的表格里，请检查后点“记一笔”。' + droppedText;
+      if (r.unsure.length > 0) message += `\n⚠️ AI 不太确定：${unsureText(r)}`;
+      if (looksDuplicate(r)) message += '\n⚠️ 这天已经记过一笔同样金额的，小心重复';
+      setAiStatus(message, 'ok');
+      els.form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      // 好几笔：列成清单让用户勾选。可能重复的默认不勾
+      aiCandidates = cleaned.map((r) => {
+        const duplicate = looksDuplicate(r);
+        return { ...r, key: makeId(), duplicate, checked: !duplicate };
+      });
+      setAiStatus(`识别出 ${cleaned.length} 笔，勾选要保存的，再点下面的“保存”。${droppedText}`, 'ok');
+      renderAiResults();
+    }
+  } catch (err) {
+    setAiStatus(err.message, 'error');
+  } finally {
+    setAiBusy(false);
+  }
+}
+
+// 画出“识别出好几笔”的清单
+function renderAiResults() {
+  const box = els.aiResults;
+  box.innerHTML = '';
+  box.hidden = aiCandidates.length === 0;
+  if (aiCandidates.length === 0) return;
+
+  aiCandidates.forEach((c) => {
+    const row = el('div', 'ai-item');
+
+    // 左边整块（勾选框 + 图标 + 文字）是一个 label，点哪里都能勾选
+    const main = el('label', 'ai-item-main');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.checked = c.checked;
+    check.dataset.key = c.key;
+    check.setAttribute('aria-label', `保存这一笔：${c.category} ${formatMoney(c.amount, c.currency)}`);
+
+    // 文字部分：第一行“图标 分类 …… 金额”，下面是日期、账户、备注和提醒。
+    // 小屏手机上一行放不下太多东西，所以金额和分类放在同一行，不单独占一列
+    const income = c.type === 'income';
+    const top = el('span', 'ai-item-top');
+    top.append(
+      el('span', 'record-title', `${CATEGORY_ICONS[c.category] || '📦'} ${c.category}`),
+      el('span', income ? 'record-amount income' : 'record-amount', (income ? '+' : '') + formatMoney(c.amount, c.currency))
+    );
+    const subParts = [shortDate(c.date), c.payment];
+    if (c.note) subParts.push(c.note);
+    const text = el('span', 'record-text');
+    text.append(top, el('span', 'record-sub', subParts.join(' · ')));
+    if (c.unsure.length > 0) text.append(el('span', 'ai-warn', `⚠️ 不确定：${unsureText(c)}`));
+    if (c.duplicate) text.append(el('span', 'ai-warn', '⚠️ 可能和已记的重复'));
+
+    main.append(check, text);
+
+    // 右边“改”：把这一笔填进表格单独修改，并从清单里拿掉
+    const edit = el('button', 'ai-edit', '改');
+    edit.type = 'button';
+    edit.dataset.edit = c.key;
+    edit.setAttribute('aria-label', `修改这一笔：${c.category} ${formatMoney(c.amount, c.currency)}`);
+
+    row.append(main, edit);
+    box.append(row);
+  });
+
+  const count = aiCandidates.filter((c) => c.checked).length;
+  const saveBtn = el('button', 'btn', `保存选中的 ${count} 笔`);
+  saveBtn.type = 'button';
+  saveBtn.dataset.action = 'ai-save';
+  saveBtn.disabled = count === 0;
+  const discardBtn = el('button', 'btn btn-secondary', '全部不要');
+  discardBtn.type = 'button';
+  discardBtn.dataset.action = 'ai-discard';
+  box.append(saveBtn, discardBtn);
+}
+
+// 清单里的点击、勾选
+function handleAiResultsClick(event) {
+  const editBtn = event.target.closest('[data-edit]');
+  if (editBtn) {
+    const c = aiCandidates.find((x) => x.key === editBtn.dataset.edit);
+    if (!c) return;
+    aiCandidates = aiCandidates.filter((x) => x !== c);
+    renderAiResults();
+    fillForm(c);
+    const left = aiCandidates.length > 0 ? `清单里还剩 ${aiCandidates.length} 笔。` : '';
+    setAiStatus(`已把这一笔填到下面的表格里，检查后点“记一笔”。${left}`, 'ok');
+    els.form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  const actionBtn = event.target.closest('[data-action]');
+  if (!actionBtn) return;
+  if (actionBtn.dataset.action === 'ai-save') saveAiSelected();
+  if (actionBtn.dataset.action === 'ai-discard') {
+    aiCandidates = [];
+    renderAiResults();
+    setAiStatus('');
+  }
+}
+
+function handleAiResultsChange(event) {
+  const check = event.target.closest('input[type="checkbox"][data-key]');
+  if (!check) return;
+  const c = aiCandidates.find((x) => x.key === check.dataset.key);
+  if (c) c.checked = check.checked;
+  // 只更新按钮上的数字，不重画整个清单（免得勾选框失去焦点）
+  const count = aiCandidates.filter((x) => x.checked).length;
+  const saveBtn = els.aiResults.querySelector('[data-action="ai-save"]');
+  saveBtn.textContent = `保存选中的 ${count} 笔`;
+  saveBtn.disabled = count === 0;
+}
+
+// 把勾选的几笔一起保存
+function saveAiSelected() {
+  const chosen = aiCandidates.filter((c) => c.checked);
+  if (chosen.length === 0) return;
+  const now = Date.now();
+  const newRecords = chosen.map((c, i) => ({
+    id: makeId(),
+    type: c.type,
+    amount: c.amount,
+    currency: c.currency,
+    date: c.date,
+    category: c.category,
+    payment: c.payment,
+    note: c.note,
+    createdAt: now + i, // 每笔差 1 毫秒，明细里的先后顺序和清单一样
+  }));
+  data.records.push(...newRecords);
+  if (!saveData()) {
+    data.records.splice(data.records.length - newRecords.length); // 没存进去就撤销
+    return;
+  }
+  aiCandidates = [];
+  renderAiResults();
+  setAiStatus('');
+  renderAll();
+  showToast(`已记下 ${newRecords.length} 笔`);
+}
+
+// ---------------------------------------------------------
+// 12. 检查网页有没有新版本
 // ---------------------------------------------------------
 // 手机浏览器会把网页文件存起来（缓存），改了代码以后手机上可能一段时间里还是老样子。
 // 所以每次打开时，悄悄去服务器拿一下最新的 index.html，看看里面的版本号（app.js?v=几）。
@@ -1335,7 +1974,7 @@ async function applyUpdate() {
 }
 
 // ---------------------------------------------------------
-// 12. 启动：绑定各种点击事件，第一次画出页面
+// 13. 启动：绑定各种点击事件，第一次画出页面
 // ---------------------------------------------------------
 function init() {
   // 生成付款方式按钮；分类按钮由 resetForm 里的 applyType 生成（支出、收入的分类不一样）
@@ -1397,6 +2036,20 @@ function init() {
     const file = els.importFile.files[0];
     if (file) importData(file);
     els.importFile.value = ''; // 清空，这样下次选同一个文件也能触发
+  });
+
+  // AI 智能录入
+  els.aiSetupBtn.addEventListener('click', () => showPage('settings'));
+  els.aiPhotoBtn.addEventListener('click', () => els.aiFile.click());
+  els.aiFile.addEventListener('change', handleAiFile);
+  els.aiRemoveImage.addEventListener('click', () => setAiImage(null));
+  els.aiBtn.addEventListener('click', handleAiSubmit);
+  els.aiResults.addEventListener('click', handleAiResultsClick);
+  els.aiResults.addEventListener('change', handleAiResultsChange);
+  els.aiKeyForm.addEventListener('submit', handleAiKeySubmit);
+  els.aiKeyDelete.addEventListener('click', handleAiKeyDelete);
+  els.aiKey.addEventListener('input', () => {
+    els.aiKeyError.textContent = '';
   });
 
   // 手机上网页常常在后台放好几天。再次切回来时：

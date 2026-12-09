@@ -16,15 +16,15 @@
   <meta name="apple-mobile-web-app-title" content="记账本">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>记账本</title>
-  <!-- 版本号 ?v=10：
+  <!-- 版本号 ?v=11：
        手机浏览器会把下载过的文件存起来，下次直接用旧的，所以改了代码手机上可能还看到老样子。
        文件名后面加上 ?v=版本号，版本号一变，浏览器就知道这是新文件，会重新下载。
        ★ 每次改完代码，把下面两处 ?v= 后面的数字都加 1（两处要一样）★ -->
   <!-- 引入样式文件（外观都写在 style.css 里） -->
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=11">
   <!-- 引入脚本文件（功能都写在 app.js 里）。
        defer 的意思是：等整个页面的 HTML 读完了再运行脚本，这样脚本里一定能找到页面元素 -->
-  <script src="app.js?v=10" defer></script>
+  <script src="app.js?v=11" defer></script>
 </head>
 <body>
   <!-- ============ 顶部标题栏 ============ -->
@@ -42,6 +42,43 @@
     <!-- ============ 页面 1：记一笔 ============
          四个页面都写在同一个 HTML 里，同一时间只显示带 active 的那一个（这就是“单页”） -->
     <section id="page-add" class="page active">
+      <!-- AI 智能录入：打一句话或选一张图片，让 AI 帮忙填表（修改记录时 app.js 会把它藏起来） -->
+      <div id="ai-card" class="card ai-card">
+        <h2 class="card-title">✨ AI 智能录入</h2>
+
+        <!-- 还没填 AI 密钥时显示这一块 -->
+        <div id="ai-setup">
+          <p class="hint">打一句话，或者拍一张小票、账单截图，AI 帮你自动填好。要先在“设置”里填好 AI 密钥。</p>
+          <button id="ai-setup-btn" class="btn btn-secondary" type="button">去设置</button>
+        </div>
+
+        <!-- 填了密钥后显示这一块 -->
+        <div id="ai-panel" hidden>
+          <!-- 也可以点手机键盘上的麦克风，用说的 -->
+          <textarea id="ai-text" rows="2" maxlength="500" aria-label="用一句话描述这笔账"
+                    placeholder="比如：昨天超市买菜 23.5 欧，用的 SG 卡"></textarea>
+
+          <!-- 选好图片后显示的缩略图，右上角 ✕ 可以去掉 -->
+          <div id="ai-preview" class="ai-preview" hidden>
+            <img id="ai-preview-img" alt="选好的图片">
+            <button id="ai-remove-image" class="ai-remove" type="button" aria-label="去掉这张图片">✕</button>
+          </div>
+
+          <div class="ai-actions">
+            <button id="ai-photo-btn" class="btn btn-secondary" type="button">📷 拍照/截图</button>
+            <button id="ai-btn" class="btn" type="button">识别</button>
+          </div>
+          <!-- 真正选图片的控件藏起来，点“拍照/截图”时由 app.js 帮忙点它。
+               iPhone 上会让你选：拍照、照片图库（截图在这里）、文件 -->
+          <input id="ai-file" type="file" accept="image/*" hidden>
+
+          <!-- 识别中、识别结果、出错时的文字 -->
+          <p id="ai-status" class="ai-status" role="status"></p>
+          <!-- 一次识别出好几笔时，在这里列出来让你勾选 -->
+          <div id="ai-results" class="ai-results" hidden></div>
+        </div>
+      </div>
+
       <!-- novalidate：关掉浏览器自带的表单检查，统一由 app.js 用中文提示 -->
       <form id="record-form" class="card" novalidate>
         <!-- 最上面：这一笔是支出还是收入。切到“收入”时，分类按钮会换成收入的分类 -->
@@ -179,6 +216,28 @@
         <button class="btn" type="submit">保存设置</button>
       </form>
 
+      <form id="ai-key-form" class="card" novalidate>
+        <h2 class="card-title">🤖 AI 智能录入</h2>
+        <p class="hint">填好密钥后，“记一笔”页最上面可以打一句话（比如“昨天超市买菜 23.5 欧”），或者拍小票、选付款截图、选一整页账单截图，由 Claude AI 帮你填好。AI 填的结果要你检查、点保存后才会记下。</p>
+        <p class="hint">怎么拿到密钥：电脑或手机打开 platform.claude.com → 注册登录 → 在 Billing 里充一点钱（比如 5 美元） → 在 API Keys 里点 Create Key → 复制那一长串 sk-ant- 开头的文字，粘贴到下面。建议在网站的 Limits 里给每月花费设一个上限。</p>
+        <p class="hint">费用：打一句话大约 1 欧分，识别一张图片大约 2–4 欧分，从你充的钱里扣。</p>
+        <p class="hint">隐私：只有你这次打的那句话或选的那张图片（加上分类名、账户名和今天的日期）会发给 Anthropic（Claude 的公司）识别，账本里的记录不会发送。不填密钥就完全不会用到 AI。</p>
+
+        <label class="field">
+          <span class="field-label">AI 密钥</span>
+          <!-- type="password"：输入的内容显示成圆点，防止旁边的人看到 -->
+          <input id="ai-key" type="password" placeholder="sk-ant-…" autocomplete="off"
+                 autocapitalize="off" spellcheck="false">
+          <!-- 现在保存的密钥（只显示最后 4 位），由 app.js 填进来 -->
+          <span id="ai-key-status" class="field-note"></span>
+        </label>
+
+        <p id="ai-key-error" class="form-error" role="alert"></p>
+        <button class="btn" type="submit">保存密钥</button>
+        <button id="ai-key-delete" class="btn btn-secondary" type="button" hidden>删除密钥</button>
+        <p class="hint">密钥只保存在这台手机上，不会放进备份文件。手机丢了的话，到 platform.claude.com 的 API Keys 里把这个密钥删掉就行。</p>
+      </form>
+
       <div class="card">
         <h2 class="card-title">人民币汇率</h2>
         <!-- 当前汇率，由 app.js 填进来 -->
@@ -189,7 +248,7 @@
 
       <div class="card">
         <h2 class="card-title">备份数据</h2>
-        <p class="hint">数据只保存在这台手机的这个浏览器里，不会上传到任何地方。清除浏览器数据、换手机都会让记录消失，所以记得定期导出备份。</p>
+        <p class="hint">记账数据只保存在这台手机的这个浏览器里，不会上传到任何地方。清除浏览器数据、换手机都会让记录消失，所以记得定期导出备份。</p>
         <p id="record-count" class="hint"></p>
 
         <button id="export-btn" class="btn" type="button">下载备份文件</button>

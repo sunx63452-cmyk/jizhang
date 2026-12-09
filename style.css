@@ -77,7 +77,8 @@ body {
 }
 
 button,
-input {
+input,
+textarea {
   font: inherit; /* 按钮和输入框默认不继承字体，这里让它们和页面一致 */
   color: inherit;
 }
@@ -184,7 +185,9 @@ main {
 /* 输入框：字号至少 16px，否则 iPhone 一点输入框就会自动放大页面 */
 input[type="text"],
 input[type="number"],
-input[type="date"] {
+input[type="date"],
+input[type="password"],
+textarea {
   display: block;
   width: 100%;
   min-width: 0;
@@ -283,7 +286,8 @@ input[type="date"] {
   color: var(--text-2);
 }
 
-input:focus {
+input:focus,
+textarea:focus {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -864,4 +868,154 @@ input.amount-input {
 .toast.show {
   opacity: 1;
   transform: translate(-50%, 0);
+}
+
+/* ---------- 13. AI 智能录入 ---------- */
+/* 多行输入框：可以往下拉高 */
+textarea {
+  resize: vertical;
+  line-height: 1.4;
+}
+
+/* “拍照/截图”和“识别”两个按钮并排 */
+.ai-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.ai-actions .btn {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+/* 按钮在“识别中…”时变灰，不能点 */
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 选好图片后的缩略图，右上角一个圆形 ✕ */
+.ai-preview {
+  position: relative;
+  display: inline-block;
+  margin-top: 10px;
+}
+
+.ai-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 160px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+}
+
+.ai-remove {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  width: 36px;  /* 足够大，手指好点 */
+  height: 36px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--surface);
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* AI 的提示文字：\n 会换行；没有文字时隐藏 */
+.ai-status {
+  margin: 12px 0 0;
+  font-size: 14px;
+  color: var(--text-2);
+  white-space: pre-line;
+}
+
+.ai-status:empty {
+  display: none;
+}
+
+.ai-status.ok {
+  color: var(--text);
+}
+
+.ai-status.error {
+  color: var(--danger-ink);
+}
+
+/* 识别出好几笔时的清单 */
+.ai-results {
+  margin-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.ai-item {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--hairline);
+}
+
+/* 每一行左边：勾选框 + 图标 + 文字 + 金额，整块都能点来勾选 */
+.ai-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+
+.ai-item-main input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* 每一行的第一行：左边“图标 分类”，右边金额 */
+.ai-item-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.ai-item-top .record-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 清单里的日期、账户、备注要看全，放不下就换行（明细页里是截成“…”） */
+.ai-item .record-sub {
+  white-space: normal;
+}
+
+/* AI 拿不准、可能重复时的提醒 */
+.ai-warn {
+  font-size: 13px;
+  color: var(--danger-ink);
+}
+
+/* 每一行右边的“改” */
+.ai-edit {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  margin-left: 4px;
+  border: none;
+  background: none;
+  font-size: 15px;
+  color: var(--accent-ink);
+}
+
+.ai-results .btn:first-of-type {
+  margin-top: 14px;
 }

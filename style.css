@@ -276,8 +276,17 @@ input.amount-input {
   grid-template-columns: repeat(2, 1fr); /* 一行两个 */
 }
 
+.chips-3 {
+  grid-template-columns: repeat(3, 1fr); /* 一行三个（分类用） */
+}
+
 .chip {
   position: relative;
+  display: flex; /* 让里面的按钮撑满整格：同一行有按钮文字换行变高时，旁边的按钮也一样高 */
+}
+
+.chip > span {
+  flex: 1;
 }
 
 /* 名字很长的按钮：从第一列一直占到最后一列，也就是独占一整行 */
@@ -294,8 +303,9 @@ input.amount-input {
   pointer-events: none;
 }
 
-/* 看得见的“按钮”其实是单选框后面的 span */
-.chip span {
+/* 看得见的“按钮”其实是单选框后面的 span。
+   “>” 表示只管直接放在 .chip 里的那一层 span，不影响按钮里面的图标和文字 span */
+.chip > span {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -308,6 +318,24 @@ input.amount-input {
   font-size: 15px;
   text-align: center;
   user-select: none;
+}
+
+/* 一行三个的分类按钮：图标在上、文字在下，做成小方块 */
+.chips-3 .chip > span {
+  flex-direction: column;
+  gap: 2px;
+  min-height: 64px;
+  padding: 6px 2px;
+}
+
+.chip-icon {
+  font-size: 22px;
+  line-height: 1;
+}
+
+.chip-text {
+  font-size: 14px;
+  line-height: 1.25;
 }
 
 /* :checked 表示“被选中”，+ span 表示紧跟在它后面的 span —— 选中后变成蓝底白字 */

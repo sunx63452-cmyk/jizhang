@@ -14,15 +14,42 @@
 // 加上 jizhang 前缀，是因为同一个网站（比如 xxx.github.io）下的所有网页共用一个 localStorage，避免和别的项目撞名
 const STORAGE_KEY = 'jizhang-data';
 
-// 分类列表。想增加分类就在这里加一项，页面上的按钮和统计会自动跟着变
-const CATEGORIES = ['餐饮', '交通', '日用品', '娱乐', '房租/固定支出', '其他'];
+// 分类列表，按这个顺序显示成按钮。
+// 想增加分类就在这里加一项（再到下面 CATEGORY_ICONS 配个图标），页面上的按钮和统计会自动跟着变。
+// 注意：已经用过的分类名字不要改、不要删，否则以前记的账读取时会提示“分类不认识”
+const CATEGORIES = [
+  '买菜',          // 超市、菜市场
+  '餐饮',          // 在外面吃饭、外卖
+  '零食饮料',      // 奶茶、咖啡、零食
+  '交通',
+  '日用品',
+  '服饰美容',      // 衣服鞋包、化妆护肤、理发
+  '医疗健康',      // 看病、药店、医保
+  '学习',          // 书本文具、课程、学费、打印
+  '娱乐',
+  '旅行',          // 机票火车票、酒店、景点
+  '通讯网费',      // 手机套餐、宽带、会员订阅
+  '数码电器',      // 手机电脑、耳机、小家电
+  '人情礼物',      // 送礼、红包、请客
+  '房租/固定支出',
+  '其他',
+];
 
 // 每个分类对应的小图标（只是为了好看，不影响数据）
 const CATEGORY_ICONS = {
+  '买菜': '🛒',
   '餐饮': '🍜',
+  '零食饮料': '🧋',
   '交通': '🚇',
   '日用品': '🧴',
+  '服饰美容': '👗',
+  '医疗健康': '💊',
+  '学习': '📚',
   '娱乐': '🎬',
+  '旅行': '✈️',
+  '通讯网费': '📱',
+  '数码电器': '💻',
+  '人情礼物': '🎁',
   '房租/固定支出': '🏠',
   '其他': '📦',
 };
@@ -481,8 +508,11 @@ function renderOptions(container, name, options) {
     input.type = 'radio';
     input.name = name;
     input.value = option;
+    // 看得见的按钮：有图标的（分类）把图标和文字分开放，CSS 会把它们排成“图标在上、文字在下”
+    const span = el('span');
     const icon = CATEGORY_ICONS[option];
-    const span = el('span', '', icon ? `${icon} ${option}` : option);
+    if (icon) span.append(el('span', 'chip-icon', icon), el('span', 'chip-text', option));
+    else span.textContent = option;
     label.append(input, span);
     // 名字太长（8 个字及以上，比如“中国银行秀隽卡副卡”）的按钮占满一整行，免得文字被挤成两行
     if (option.length >= 8) label.classList.add('chip-wide');

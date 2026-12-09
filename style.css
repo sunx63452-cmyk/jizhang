@@ -19,6 +19,8 @@
   --bar-track: #cce3fd;     /* 进度条没填满部分的颜色（同一色系的浅色） */
   --danger: #dc3c3d;        /* 超支、删除等警示色 */
   --danger-ink: #c62f30;    /* 警示色当作文字时用的版本 */
+  --income: #1a7f45;        /* 收入的绿色：选中“收入”时的底色（白字在上面足够清楚） */
+  --income-ink: #17793f;    /* 收入的绿色当作文字、横条颜色时用的版本 */
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
   --radius: 14px;           /* 卡片圆角 */
   --nav-h: 60px;            /* 底部导航栏高度 */
@@ -39,6 +41,8 @@
     --bar-track: #0e3d7e;
     --danger: #dc3c3d;
     --danger-ink: #eb6263;
+    --income: #1a7f45;
+    --income-ink: #4cc38a;  /* 深色背景上用亮一点的绿，才看得清 */
     --shadow: none;
   }
 }
@@ -249,6 +253,26 @@ input[type="date"] {
 .segmented input:focus-visible + span {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* “支出 / 收入”切换：占满一整行，两个按钮一样宽 */
+.type-switch {
+  display: flex;
+  width: 100%;
+  margin-bottom: 18px;
+}
+
+.type-switch label {
+  flex: 1;
+}
+
+.type-switch span {
+  text-align: center;
+}
+
+/* 选中“收入”时用绿色，一眼就能看出现在记的是收入 */
+.type-switch input[value="income"]:checked + span {
+  background: var(--income);
 }
 
 /* 输入框下方的小字补充说明 */
@@ -466,7 +490,10 @@ input.amount-input {
 /* 每天的小标题：左边日期，右边当天小计 */
 .day-head {
   display: flex;
+  flex-wrap: wrap; /* 一行放不下时，右边的金额整体换到下一行 */
   justify-content: space-between;
+  align-items: flex-start;
+  gap: 2px 12px;
   padding: 10px 16px;
   font-size: 13px;
   color: var(--text-2);
@@ -534,6 +561,35 @@ input.amount-input {
   white-space: nowrap;
 }
 
+/* 收入的金额：绿色（前面还有“+”号，不只靠颜色区分） */
+.record-amount.income {
+  color: var(--income-ink);
+}
+
+/* 每天标题：左边日期不换行；右边的“支出 …”“收入 …”靠右排，放不下时整项换到下一行 */
+.day-date {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.day-totals {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto; /* 换到下一行时也靠右 */
+  column-gap: 10px;
+  text-align: right;
+}
+
+.day-income {
+  color: var(--income-ink);
+}
+
+/* 不换行的小块：里面的文字不会被拆到两行 */
+.nowrap {
+  white-space: nowrap;
+}
+
 .record-delete {
   flex-shrink: 0;
   min-height: 44px;
@@ -575,6 +631,38 @@ input.amount-input {
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px solid var(--hairline);
+}
+
+/* 统计页“收入”卡片 */
+.income-total {
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 2px 0 4px;
+  color: var(--income-ink);
+  word-break: break-all;
+}
+
+/* 结余这一行：标题和每个金额是一个个小块，放不下时整块换到下一行 */
+.income-balance {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
+  margin: 10px 0 0;
+  font-size: 14px;
+}
+
+.balance-value {
+  font-weight: 600;
+}
+
+.income-breakdown {
+  margin-top: 12px;
+}
+
+/* 收入的横条用绿色，和上面支出的蓝色横条区分开 */
+.income-breakdown .bd-bar-fill {
+  background: var(--income-ink);
 }
 
 .hero-cny-value {

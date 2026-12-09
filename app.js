@@ -14,7 +14,7 @@
 // 加上 jizhang 前缀，是因为同一个网站（比如 xxx.github.io）下的所有网页共用一个 localStorage，避免和别的项目撞名
 const STORAGE_KEY = 'jizhang-data';
 
-// 分类列表，按这个顺序显示成按钮。
+// 支出的分类列表，按这个顺序显示成按钮。
 // 想增加分类就在这里加一项（再到下面 CATEGORY_ICONS 配个图标），页面上的按钮和统计会自动跟着变。
 // 注意：已经用过的分类名字不要改、不要删，否则以前记的账读取时会提示“分类不认识”
 const CATEGORIES = [
@@ -37,6 +37,13 @@ const CATEGORIES = [
   '其他',
 ];
 
+// 收入的分类列表（记一笔时切到“收入”才会显示这些按钮）。
+// 名字不能和上面支出的分类重复，规则和支出分类一样：用过的名字不要改、不要删
+const INCOME_CATEGORIES = [
+  '转账收入',      // 别人转给我的钱：家人给的生活费、朋友还钱、微信收款
+  '红包',          // 微信红包、节日红包
+];
+
 // 每个分类对应的小图标（只是为了好看，不影响数据）
 const CATEGORY_ICONS = {
   '买菜': '🛒',
@@ -56,9 +63,21 @@ const CATEGORY_ICONS = {
   '转账': '💸',
   '房租/固定支出': '🏠',
   '其他': '📦',
+  // 收入的分类
+  '转账收入': '💰',
+  '红包': '🧧',
 };
 
-// 付款方式列表（排在第一个的会是默认选中的）
+// 每条记录是“支出”还是“收入”：记录里的 type 字段存的就是 'expense' 或 'income'。
+// 下面是两种类型在表单上显示的文字
+const TYPE_TEXT = {
+  expense: { name: '支出', paymentLabel: '付款方式', paymentMissing: '请选择付款方式', notePlaceholder: '比如：超市买菜' },
+  income: { name: '收入', paymentLabel: '收到哪里', paymentMissing: '请选择钱收到了哪里', notePlaceholder: '比如：妈妈转的生活费' },
+};
+const TYPE_CODES = Object.keys(TYPE_TEXT); // ['expense', 'income']
+
+// 付款方式列表（排在第一个的会是默认选中的）。
+// 记收入时也用这个列表，意思变成“钱收到了哪个账户”
 const PAYMENTS = ['SG银行卡', '微信支付', 'VISA卡'];
 
 // 需要算“一年预算”的那张卡：SG（法国兴业银行）的卡
@@ -119,6 +138,7 @@ const els = {
   note: document.getElementById('note'),
   categoryOptions: document.getElementById('category-options'),
   paymentOptions: document.getElementById('payment-options'),
+  paymentLabel: document.getElementById('payment-label'),
   formError: document.getElementById('form-error'),
   submitBtn: document.getElementById('submit-btn'),
   cancelBtn: document.getElementById('cancel-btn'),
@@ -132,6 +152,8 @@ const els = {
   statsCny: document.getElementById('stats-cny'),
   byCategory: document.getElementById('by-category'),
   byPayment: document.getElementById('by-payment'),
+  incomeTitle: document.getElementById('income-title'),
+  incomeBody: document.getElementById('income-body'),
   bankTitle: document.getElementById('bank-title'),
   bankBody: document.getElementById('bank-body'),
   // 设置
@@ -267,6 +289,24 @@ function formatTotals(records) {
   return parts.length > 0 ? parts.join(' + ') : formatEuro(0);
 }
 
+// 这笔记录是不是收入（旧记录没有 type，一律当作支出）
+function isIncome(r) {
+  return r.type === 'income';
+}
+
+// 从一组记录里只挑出支出 / 只挑出收入
+function expensesOf(records) {
+  return records.filter((r) => !isIncome(r));
+}
+function incomesOf(records) {
+  return records.filter(isIncome);
+}
+
+// 支出用支出的分类，收入用收入的分类
+function categoriesOf(type) {
+  return type === 'income' ? INCOME_CATEGORIES : CATEGORIES;
+}
+
 // 把用户输入的文字变成金额数字。
 // 支持 "12.5"、"12,50"（法式逗号）、"1 200"（带空格）。
 // allowZero 为 true 时允许 0（设置初始金额时用）。
@@ -310,8 +350,10 @@ function showToast(message) {
 // 全部数据长这样（导出的备份文件也是这个样子）：
 // {
 //   version: 1,
-//   records: [ { id, amount, currency, date, category, payment, note, createdAt }, ... ],
-//   （amount 是这笔钱原本的金额，currency 说明它是欧元 'EUR' 还是人民币 'CNY'）
+//   records: [ { id, type, amount, currency, date, category, payment, note, createdAt }, ... ],
+//   （type 是 'expense' 支出 或 'income' 收入；
+//    amount 是这笔钱原本的金额，currency 说明它是欧元 'EUR' 还是人民币 'CNY'；
+//    payment 对支出来说是“付款方式”，对收入来说是“钱收到了哪里”）
 //   settings: { bankStart: "2026-12-09", bankInitial: 12000 }
 // }
 
@@ -333,7 +375,13 @@ function normalizeRecord(r, index, usedIds) {
   const amount = Number(r.amount);
   if (!Number.isFinite(amount) || amount <= 0) throw new Error(`${where}的金额不对`);
   if (!isDateString(r.date)) throw new Error(`${where}的日期不对`);
-  if (!CATEGORIES.includes(r.category)) throw new Error(`${where}的分类“${r.category}”不认识`);
+  // 旧版本只能记支出，记录里没有 type，所以没有就当作支出
+  const type = r.type === undefined ? 'expense' : r.type;
+  if (!TYPE_CODES.includes(type)) throw new Error(`${where}的类型“${r.type}”不认识`);
+  // 支出只能用支出的分类，收入只能用收入的分类
+  if (!categoriesOf(type).includes(r.category)) {
+    throw new Error(`${where}的分类“${r.category}”不认识（这是一笔${TYPE_TEXT[type].name}）`);
+  }
   // 如果是旧名字，先换成新名字（|| 的意思是：左边没有结果就用右边的）
   const payment = OLD_PAYMENT_NAMES[r.payment] || r.payment;
   if (!PAYMENTS.includes(payment)) throw new Error(`${where}的付款方式“${r.payment}”不认识`);
@@ -348,6 +396,7 @@ function normalizeRecord(r, index, usedIds) {
 
   return {
     id,
+    type,
     amount: toCents(amount) / 100, // 只保留两位小数
     currency,
     date: r.date,
@@ -546,14 +595,24 @@ function setRadio(name, value) {
   });
 }
 
+// 切换“支出 / 收入”：换成对应的分类按钮，再把“付款方式 / 收到哪里”等文字换掉。
+// 分类按钮是重新生成的，所以原来选的分类会被清空
+function applyType(type) {
+  renderOptions(els.categoryOptions, 'category', categoriesOf(type));
+  els.paymentLabel.textContent = TYPE_TEXT[type].paymentLabel;
+  els.note.placeholder = TYPE_TEXT[type].notePlaceholder;
+}
+
 // 把表单恢复成“新增”的初始样子。
-// 付款方式和币种不清空：连续记几笔时通常用的是同一种付款方式、同一种钱
+// 付款方式和币种不清空：连续记几笔时通常用的是同一种付款方式、同一种钱。
+// “支出 / 收入”每次都切回支出：大部分时候记的是支出，免得不小心把支出记成收入
 function resetForm() {
   editingId = null;
   els.amount.value = '';
   els.date.value = todayString();
   els.note.value = '';
-  setRadio('category', '');
+  setRadio('type', 'expense');
+  applyType('expense'); // 里面会重新生成分类按钮，分类也就清空了
   if (!getRadio('payment')) setRadio('payment', BANK_CARD);
   if (!getRadio('currency')) setRadio('currency', 'EUR');
   renderAmountHint();
@@ -569,6 +628,7 @@ function resetForm() {
 function handleSubmit(event) {
   event.preventDefault(); // 阻止表单默认的“提交后刷新页面”
 
+  const type = getRadio('type') || 'expense';
   const amount = parseMoney(els.amount.value);
   const currency = getRadio('currency') || 'EUR';
   const date = els.date.value;
@@ -591,7 +651,7 @@ function handleSubmit(event) {
     return;
   }
   if (!payment) {
-    els.formError.textContent = '请选择付款方式';
+    els.formError.textContent = TYPE_TEXT[type].paymentMissing;
     return;
   }
 
@@ -599,7 +659,7 @@ function handleSubmit(event) {
     // 修改：找到原来那笔记录，把新内容填进去
     const record = data.records.find((r) => r.id === editingId);
     if (record) {
-      Object.assign(record, { amount, currency, date, category, payment, note });
+      Object.assign(record, { type, amount, currency, date, category, payment, note });
     }
     if (!saveData()) return;
     currentMonth = monthKey(date); // 明细页跳到这笔记录所在的月份
@@ -611,6 +671,7 @@ function handleSubmit(event) {
     // 新增：在记录列表最后加一笔
     data.records.push({
       id: makeId(),
+      type,
       amount,
       currency,
       date,
@@ -625,7 +686,7 @@ function handleSubmit(event) {
     }
     resetForm();
     renderAll();
-    showToast(`已记下 ${formatMoney(amount, currency)}`);
+    showToast(`已记下${type === 'income' ? '收入' : ''} ${formatMoney(amount, currency)}`);
   }
 }
 
@@ -634,6 +695,9 @@ function startEdit(id) {
   const record = data.records.find((r) => r.id === id);
   if (!record) return;
   editingId = id;
+  const type = isIncome(record) ? 'income' : 'expense';
+  setRadio('type', type);
+  applyType(type); // 先换成对应的分类按钮，下面才能选中原来的分类
   els.amount.value = String(record.amount);
   setRadio('currency', record.currency);
   els.date.value = record.date;
@@ -667,13 +731,17 @@ function renderAmountHint() {
     : `≈ ${formatEuro(toEuroApprox(amount))}（${rateShortText()}）`;
 }
 
-// “记一笔”页下方的小结：今天和本月一共花了多少（欧元和人民币分开写）
+// “记一笔”页下方的小结：今天和本月一共花了多少（欧元和人民币分开写）；
+// 本月有收入时，再加上本月收入
 function renderAddSummary() {
   const today = todayString();
   const thisMonth = monthKey(today);
   const todayRecords = data.records.filter((r) => r.date === today);
   const monthRecords = data.records.filter((r) => monthKey(r.date) === thisMonth);
-  els.addSummary.textContent = `今天已花 ${formatTotals(todayRecords)} · 本月已花 ${formatTotals(monthRecords)}`;
+  let text = `今天已花 ${formatTotals(expensesOf(todayRecords))} · 本月已花 ${formatTotals(expensesOf(monthRecords))}`;
+  const monthIncomes = incomesOf(monthRecords);
+  if (monthIncomes.length > 0) text += ` · 本月收入 ${formatTotals(monthIncomes)}`;
+  els.addSummary.textContent = text;
 }
 
 // ---------------------------------------------------------
@@ -719,10 +787,14 @@ function renderList() {
   groups.forEach((dayRecords, date) => {
     const group = el('div', 'day-group');
     const head = el('div', 'day-head');
-    head.append(
-      el('span', '', formatDayLabel(date)),
-      el('span', '', `支出 ${formatTotals(dayRecords)}`)
-    );
+    // 右边写这一天的支出和收入，哪个没有就不写，比如“支出 €12.00  收入 €50.00”。
+    // 每一项放在一个不换行的小块里，屏幕窄时整项换到下一行，不会把金额拆开
+    const dayExpenses = expensesOf(dayRecords);
+    const dayIncomes = incomesOf(dayRecords);
+    const totals = el('span', 'day-totals');
+    if (dayExpenses.length > 0) totals.append(el('span', 'nowrap', `支出 ${formatTotals(dayExpenses)}`));
+    if (dayIncomes.length > 0) totals.append(el('span', 'nowrap day-income', `收入 ${formatTotals(dayIncomes)}`));
+    head.append(el('span', 'day-date', formatDayLabel(date)), totals);
     group.append(head);
     dayRecords.forEach((r) => group.append(renderRecordItem(r)));
     box.append(group);
@@ -738,7 +810,10 @@ function renderRecordItem(r) {
   main.type = 'button';
   main.dataset.action = 'edit';
   main.dataset.id = r.id;
-  main.setAttribute('aria-label', `修改：${r.category} ${formatMoney(r.amount, r.currency)}`);
+  const income = isIncome(r);
+  // 收入的金额前面加“+”，并且显示成绿色（CSS 里的 .record-amount.income）
+  const amountText = (income ? '+' : '') + formatMoney(r.amount, r.currency);
+  main.setAttribute('aria-label', `修改：${income ? '收入 ' : ''}${r.category} ${formatMoney(r.amount, r.currency)}`);
 
   const text = el('span', 'record-text');
   const sub = r.note ? `${r.payment} · ${r.note}` : r.payment;
@@ -747,7 +822,7 @@ function renderRecordItem(r) {
   main.append(
     el('span', 'record-icon', CATEGORY_ICONS[r.category] || '📦'),
     text,
-    el('span', 'record-amount', formatMoney(r.amount, r.currency))
+    el('span', income ? 'record-amount income' : 'record-amount', amountText)
   );
 
   const del = el('button', 'record-delete', '删除');
@@ -764,7 +839,7 @@ function deleteRecord(id) {
   const record = data.records.find((r) => r.id === id);
   if (!record) return;
   const ok = confirm(
-    `确定删除这笔记录吗？\n${record.date}  ${record.category}  ${formatMoney(record.amount, record.currency)}`
+    `确定删除这笔${isIncome(record) ? '收入' : '记录'}吗？\n${record.date}  ${record.category}  ${formatMoney(record.amount, record.currency)}`
   );
   if (!ok) return;
 
@@ -801,7 +876,9 @@ function sumBy(records, field, currency) {
 
 function renderStats() {
   updateMonthLabels();
-  const records = recordsOfMonth(currentMonth);
+  const monthRecords = recordsOfMonth(currentMonth);
+  // 大数字、按分类、按付款方式都只算支出；收入在下面单独的“收入”卡片里
+  const records = expensesOf(monthRecords);
   const eurTotal = sumAmount(records, 'EUR');
   const cnyTotal = sumAmount(records, 'CNY');
   const prefix = currentMonth === monthKey(todayString()) ? '本月' : monthLabel(currentMonth);
@@ -814,7 +891,49 @@ function renderStats() {
 
   renderBreakdown(els.byCategory, CATEGORIES, records, 'category');
   renderBreakdown(els.byPayment, PAYMENTS, records, 'payment');
+  renderIncomeCard(prefix, records, incomesOf(monthRecords));
   renderBankCard();
+}
+
+// 金额前面带上正负号：结余是正数时写成“+€20.00”，负数时写成“-€20.00”
+function formatSigned(amount, currency) {
+  if (amount > 0) return '+' + formatMoney(amount, currency);
+  if (amount < 0) return '-' + formatMoney(-amount, currency);
+  return formatMoney(0, currency);
+}
+
+// 统计页的“收入”卡片：收入合计、结余（收入 − 支出）、按分类的收入
+function renderIncomeCard(prefix, expenses, incomes) {
+  els.incomeTitle.textContent = `💰 ${prefix}收入`;
+  const box = els.incomeBody;
+  box.innerHTML = '';
+  if (incomes.length === 0) {
+    box.append(el('p', 'hint', '这个月还没有收入'));
+    return;
+  }
+
+  // 收入合计：欧元、人民币各占一行（哪种钱没有就不写）
+  CURRENCY_CODES.forEach((cur) => {
+    const total = sumAmount(incomes, cur);
+    if (total > 0) box.append(el('div', 'income-total', formatMoney(total, cur)));
+  });
+  box.append(el('div', 'hero-sub', `共 ${incomes.length} 笔`));
+
+  // 结余：每种钱各算各的（欧元和人民币不混在一起），比如“结余（收入 − 支出）：-€50.00  +¥200.00”。
+  // 每个金额放在不换行的小块里，免得“+”和数字被拆到两行
+  const balance = el('p', 'income-balance');
+  balance.append(el('span', 'nowrap', '结余（收入 − 支出）：'));
+  CURRENCY_CODES.forEach((cur) => {
+    const incomeCents = toCents(sumAmount(incomes, cur));
+    const expenseCents = toCents(sumAmount(expenses, cur));
+    if (incomeCents === 0 && expenseCents === 0) return; // 这种钱这个月没用过就不写
+    balance.append(el('span', 'nowrap balance-value', formatSigned((incomeCents - expenseCents) / 100, cur)));
+  });
+  box.append(balance);
+
+  const breakdown = el('div', 'income-breakdown');
+  renderBreakdown(breakdown, INCOME_CATEGORIES, incomes, 'category', '这个月还没有收入');
+  box.append(breakdown);
 }
 
 // 统计页大数字下面的人民币支出：人民币总数 + 约合多少欧元（参考）
@@ -842,15 +961,16 @@ function renderCnyTotal(prefix, eurTotal, cnyTotal) {
   );
 }
 
-// 画出“按分类 / 按付款方式”的汇总。
-// 欧元和人民币分开：每种钱一组，各有各的占比和横条；只有一种钱时就不加小标题
-function renderBreakdown(container, names, records, field) {
+// 画出“按分类 / 按付款方式”的汇总（收入卡片里的“按分类”也用它）。
+// 欧元和人民币分开：每种钱一组，各有各的占比和横条；只有一种钱时就不加小标题。
+// emptyText 是一笔都没有时显示的文字
+function renderBreakdown(container, names, records, field, emptyText = '这个月还没有支出') {
   container.innerHTML = '';
 
   // 这个月用到了哪几种钱
   const usedCurrencies = CURRENCY_CODES.filter((cur) => sumAmount(records, cur) > 0);
   if (usedCurrencies.length === 0) {
-    container.append(el('p', 'hint', '这个月还没有支出'));
+    container.append(el('p', 'hint', emptyText));
     return;
   }
 
@@ -874,7 +994,7 @@ function renderBreakdown(container, names, records, field) {
 
 // 汇总里的一行：名称、占比、金额，下面一根横条
 function renderBreakdownRow(name, amount, total, currency) {
-  const share = total > 0 ? amount / total : 0; // 占这种钱总支出的比例（0 ~ 1）
+  const share = total > 0 ? amount / total : 0; // 占这种钱总数的比例（0 ~ 1）
   // 比例太小、四舍五入会变成 0% 时，显示成 “<1%”，免得看起来像没花钱
   const percent = share < 0.005 ? '<1' : Math.round(share * 100);
 
@@ -918,16 +1038,21 @@ function calcBank() {
   const { bankStart, bankInitial } = data.settings;
   const bankEnd = bankEndDate(bankStart);
 
-  // 预算期内（开始日期 ～ 结束日期）所有用 SG 银行卡付的支出。
+  // 预算期内（开始日期 ～ 结束日期）所有和 SG 银行卡有关的记录：用它付的支出、转进它的收入。
   // 日期都是 "2026-12-09" 这种格式，可以直接像比较文字一样比大小
   const periodRecords = data.records.filter(
     (r) => r.payment === BANK_CARD && r.date >= bankStart && r.date <= bankEnd
   );
-  // SG 是欧元账户，预算只算欧元的支出；
+  const periodExpenses = expensesOf(periodRecords);
+  const periodIncomes = incomesOf(periodRecords);
+  // SG 是欧元账户，预算只算欧元；
   // 如果有用 SG 卡记成人民币的，单独加出来，在卡片上提醒一下
-  const used = sumAmount(periodRecords, 'EUR');
-  const cnyUsed = sumAmount(periodRecords, 'CNY');
-  const remaining = (toCents(bankInitial) - toCents(used)) / 100;
+  const used = sumAmount(periodExpenses, 'EUR');       // 花掉的
+  const received = sumAmount(periodIncomes, 'EUR');    // 别人转进来的
+  const cnyUsed = sumAmount(periodExpenses, 'CNY');
+  const cnyReceived = sumAmount(periodIncomes, 'CNY');
+  // 还剩 = 初始金额 − 花掉的 + 转进来的
+  const remaining = (toCents(bankInitial) - toCents(used) + toCents(received)) / 100;
 
   // 一年分成 12 个“预算月”，每个都从开始日期的那一天算起（比如每月 9 号）。
   // 算一下还剩几个预算月（包括现在这个）
@@ -940,7 +1065,7 @@ function calcBank() {
   // 平均每月还能花多少（没有剩余月份时不算）
   const perMonth = monthsLeft > 0 ? Math.floor((remaining / monthsLeft) * 100) / 100 : null;
 
-  return { bankStart, bankEnd, bankInitial, used, cnyUsed, remaining, monthsLeft, perMonth };
+  return { bankStart, bankEnd, bankInitial, used, received, cnyUsed, cnyReceived, remaining, monthsLeft, perMonth };
 }
 
 // 画出 SG 银行卡的预算卡片
@@ -952,14 +1077,23 @@ function renderBankCard() {
   // 预算期，比如“2026年12月9日 – 2027年12月8日”
   box.append(el('p', 'hint', `${formatFullDate(bank.bankStart)} – ${formatFullDate(bank.bankEnd)}`));
 
-  // 用 SG 卡记成人民币的支出没算进预算，提醒一下（没有就是 null）
-  const cnyNote = bank.cnyUsed > 0
-    ? el('p', 'hint', `另有 ${formatMoney(bank.cnyUsed, 'CNY')} 用 SG银行卡 记成了人民币，没算进预算（预算只算欧元）。`)
+  // 用 SG 卡记成人民币的支出 / 收入没算进预算，提醒一下（没有就是 null）
+  const cnyParts = [];
+  if (bank.cnyUsed > 0) cnyParts.push(`支出 ${formatMoney(bank.cnyUsed, 'CNY')}`);
+  if (bank.cnyReceived > 0) cnyParts.push(`收入 ${formatMoney(bank.cnyReceived, 'CNY')}`);
+  const cnyNote = cnyParts.length > 0
+    ? el('p', 'hint', `另有${cnyParts.join('、')} 用 SG银行卡 记成了人民币，没算进预算（预算只算欧元）。`)
+    : null;
+
+  // 别人转进 SG 卡的钱（没有就是 null）
+  const receivedNote = bank.received > 0
+    ? el('p', 'hint', `这段时间转进 SG 卡 ${formatEuro(bank.received)}，已加进“还剩”。`)
     : null;
 
   // 还没填初始金额：只显示已用，并提示去设置
   if (bank.bankInitial <= 0) {
     box.append(el('p', 'hint', `这段时间已用 ${formatEuro(bank.used)}。`));
+    if (receivedNote) box.append(receivedNote);
     if (cnyNote) box.append(cnyNote);
     box.append(el('p', 'hint', '还没有填写初始金额，填好后就能看到还剩多少、每月还能花多少。'));
     const goBtn = el('button', 'btn btn-secondary', '去设置');
@@ -984,9 +1118,11 @@ function renderBankCard() {
     grid.append(statTile('平均每月还能花', '预算期已结束', true));
   }
   box.append(grid);
+  if (receivedNote) box.append(receivedNote);
 
-  // 进度条：已用掉百分之多少
-  const usedShare = bank.used / bank.bankInitial;
+  // 进度条：已用掉百分之多少。
+  // 能花的钱一共是“初始金额 + 转进来的”，所以按这个总数来算，和“还剩”对得上
+  const usedShare = bank.used / (bank.bankInitial + bank.received);
   const meter = el('div', 'meter');
   const fill = el('div', 'meter-fill');
   fill.style.width = `${Math.min(usedShare, 1) * 100}%`; // 最多画满 100%
@@ -1202,8 +1338,7 @@ async function applyUpdate() {
 // 12. 启动：绑定各种点击事件，第一次画出页面
 // ---------------------------------------------------------
 function init() {
-  // 生成分类和付款方式按钮
-  renderOptions(els.categoryOptions, 'category', CATEGORIES);
+  // 生成付款方式按钮；分类按钮由 resetForm 里的 applyType 生成（支出、收入的分类不一样）
   renderOptions(els.paymentOptions, 'payment', PAYMENTS);
   resetForm();
 
@@ -1223,6 +1358,10 @@ function init() {
   els.form.addEventListener('input', () => {
     els.formError.textContent = '';
     renderAmountHint();
+  });
+  // 切换“支出 / 收入”时，换成对应的分类按钮和文字
+  els.form.querySelectorAll('input[name="type"]').forEach((input) => {
+    input.addEventListener('change', () => applyType(getRadio('type')));
   });
 
   // 月份切换（明细页和统计页的按钮都在这里处理）

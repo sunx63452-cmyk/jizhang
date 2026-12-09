@@ -27,11 +27,19 @@ const CATEGORY_ICONS = {
   '其他': '📦',
 };
 
-// 付款方式列表
-const PAYMENTS = ['法国银行卡', '信用卡', '微信'];
+// 付款方式列表（排在第一个的会是默认选中的）
+const PAYMENTS = ['SG银行卡', '微信支付', '中国银行秀隽卡副卡'];
 
-// 需要算“全年预算”的那张卡
-const BANK_CARD = '法国银行卡';
+// 需要算“全年预算”的那张卡：SG（法国兴业银行）的卡
+const BANK_CARD = 'SG银行卡';
+
+// 旧版本用过的付款方式名字 → 现在的名字。
+// 读取旧数据或旧备份时会自动换成新名字，这样以前记的账不会因为“名字不认识”而导入失败
+const OLD_PAYMENT_NAMES = {
+  '法国银行卡': 'SG银行卡',
+  '信用卡': '中国银行秀隽卡副卡',
+  '微信': '微信支付',
+};
 
 // 每个页面的标题
 const PAGE_TITLES = {
@@ -227,7 +235,9 @@ function normalizeRecord(r, index, usedIds) {
     throw new Error(`${where}的日期不对`);
   }
   if (!CATEGORIES.includes(r.category)) throw new Error(`${where}的分类“${r.category}”不认识`);
-  if (!PAYMENTS.includes(r.payment)) throw new Error(`${where}的付款方式“${r.payment}”不认识`);
+  // 如果是旧名字，先换成新名字（|| 的意思是：左边没有结果就用右边的）
+  const payment = OLD_PAYMENT_NAMES[r.payment] || r.payment;
+  if (!PAYMENTS.includes(payment)) throw new Error(`${where}的付款方式“${r.payment}”不认识`);
 
   // 编号缺失或重复时，重新发一个新编号
   let id = typeof r.id === 'string' && r.id ? r.id : makeId();
@@ -239,7 +249,7 @@ function normalizeRecord(r, index, usedIds) {
     amount: toCents(amount) / 100, // 只保留两位小数
     date: r.date,
     category: r.category,
-    payment: r.payment,
+    payment,
     note: typeof r.note === 'string' ? r.note.slice(0, 100) : '',
     createdAt: Number.isFinite(r.createdAt) ? r.createdAt : Date.now(),
   };
@@ -345,6 +355,8 @@ function renderOptions(container, name, options) {
     const icon = CATEGORY_ICONS[option];
     const span = el('span', '', icon ? `${icon} ${option}` : option);
     label.append(input, span);
+    // 名字太长（8 个字及以上，比如“中国银行秀隽卡副卡”）的按钮占满一整行，免得文字被挤成两行
+    if (option.length >= 8) label.classList.add('chip-wide');
     container.append(label);
   });
 }
@@ -639,11 +651,11 @@ function renderBreakdown(container, names, sums, total) {
   });
 }
 
-// 计算法国银行卡全年预算的各项数字
+// 计算 SG 银行卡全年预算的各项数字
 function calcBank() {
   const { bankYear, bankInitial } = data.settings;
 
-  // 这一年里所有用法国银行卡付的支出
+  // 这一年里所有用 SG 银行卡付的支出
   const yearRecords = data.records.filter(
     (r) => r.payment === BANK_CARD && r.date.startsWith(`${bankYear}-`)
   );
@@ -664,12 +676,12 @@ function calcBank() {
   return { bankYear, bankInitial, used, remaining, monthsLeft, perMonth };
 }
 
-// 画出法国银行卡卡片
+// 画出 SG 银行卡的预算卡片
 function renderBankCard() {
   const bank = calcBank();
   const box = els.bankBody;
   box.innerHTML = '';
-  els.bankTitle.textContent = `💳 法国银行卡 · ${bank.bankYear} 年`;
+  els.bankTitle.textContent = `💳 ${BANK_CARD} · ${bank.bankYear} 年`;
 
   // 还没填初始金额：只显示已用，并提示去设置
   if (bank.bankInitial <= 0) {

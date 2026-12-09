@@ -211,12 +211,13 @@ input.amount-input {
   grid-template-columns: repeat(2, 1fr); /* 一行两个 */
 }
 
-.chips-3 {
-  grid-template-columns: repeat(3, 1fr); /* 一行三个 */
-}
-
 .chip {
   position: relative;
+}
+
+/* 名字很长的按钮：从第一列一直占到最后一列，也就是独占一整行 */
+.chip-wide {
+  grid-column: 1 / -1;
 }
 
 /* 把真正的圆形单选框藏起来（但仍然能用键盘和读屏软件操作） */

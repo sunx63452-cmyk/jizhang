@@ -167,6 +167,14 @@ input[type="date"] {
   appearance: none;
 }
 
+/* 输入框下方的小字补充说明 */
+.field-note {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
 input:focus {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

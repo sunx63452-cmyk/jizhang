@@ -115,7 +115,7 @@
         <div id="by-payment"></div>
       </div>
 
-      <!-- SG 银行卡全年预算 -->
+      <!-- SG 银行卡一年预算 -->
       <div class="card">
         <h2 id="bank-title" class="card-title">SG银行卡</h2>
         <div id="bank-body"></div>
@@ -125,12 +125,14 @@
     <!-- ============ 页面 4：设置 ============ -->
     <section id="page-settings" class="page">
       <form id="settings-form" class="card" novalidate>
-        <h2 class="card-title">SG银行卡全年预算</h2>
-        <p class="hint">填上这一年卡里准备花的总金额。统计页会用它减去这一年里用“SG银行卡”付的所有支出，算出还剩多少、平均每月还能花多少。</p>
+        <h2 class="card-title">SG银行卡一年预算</h2>
+        <p class="hint">从开始日期起算一整年。填上这一年卡里准备花的总金额，统计页会用它减去这一年里用“SG银行卡”付的所有支出，算出还剩多少、平均每月还能花多少。</p>
 
         <label class="field">
-          <span class="field-label">年份</span>
-          <input id="bank-year" type="number" inputmode="numeric" min="2000" max="2100">
+          <span class="field-label">开始日期</span>
+          <input id="bank-start" type="date">
+          <!-- 结束日期由 app.js 根据开始日期自动算出来，显示在这里 -->
+          <span id="bank-end-hint" class="field-note"></span>
         </label>
 
         <label class="field">

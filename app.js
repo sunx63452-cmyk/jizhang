@@ -41,6 +41,22 @@ const OLD_PAYMENT_NAMES = {
   '微信': '微信支付',
 };
 
+// 币种：每笔记录都记下是欧元还是人民币。
+// 两种钱分开统计、分开加总，不混在一起；汇率只用来显示“约合多少欧元”作参考
+const CURRENCIES = {
+  EUR: { symbol: '€', name: '欧元' },
+  CNY: { symbol: '¥', name: '人民币' },
+};
+const CURRENCY_CODES = Object.keys(CURRENCIES); // ['EUR', 'CNY']
+
+// 汇率从哪里获取：Frankfurter 提供的欧洲央行每日参考汇率（免费、不用注册）。
+// 返回的内容长这样：{"date":"2026-12-09","rates":{"CNY":7.2617}}，意思是 1 欧元 = 7.2617 人民币
+const RATE_URL = 'https://api.frankfurter.dev/v1/latest?base=EUR&symbols=CNY';
+// 汇率在 localStorage 里存放的名字（它只是缓存，不放进备份文件）
+const RATE_KEY = 'jizhang-rate';
+// 汇率超过 6 小时就重新获取一次（毫秒：6 小时 × 60 分 × 60 秒 × 1000）
+const RATE_MAX_AGE = 6 * 60 * 60 * 1000;
+
 // 每个页面的标题
 const PAGE_TITLES = {
   add: '记一笔',
@@ -51,8 +67,11 @@ const PAGE_TITLES = {
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
-// 把数字显示成欧元金额，比如 1234.5 → “€1,234.50”
-const euroFormatter = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'EUR' });
+// 把数字显示成金额：欧元 1234.5 → “€1,234.50”，人民币 88 → “¥88.00”
+const moneyFormatters = {
+  EUR: new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'EUR' }),
+  CNY: new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }),
+};
 
 // ---------------------------------------------------------
 // 2. 页面元素：先把后面要反复用的元素找出来存好
@@ -62,6 +81,8 @@ const els = {
   // 记一笔
   form: document.getElementById('record-form'),
   amount: document.getElementById('amount'),
+  currencySymbol: document.getElementById('currency-symbol'),
+  amountHint: document.getElementById('amount-hint'),
   date: document.getElementById('date'),
   note: document.getElementById('note'),
   categoryOptions: document.getElementById('category-options'),
@@ -76,6 +97,7 @@ const els = {
   statsTotalLabel: document.getElementById('stats-total-label'),
   statsTotal: document.getElementById('stats-total'),
   statsCount: document.getElementById('stats-count'),
+  statsCny: document.getElementById('stats-cny'),
   byCategory: document.getElementById('by-category'),
   byPayment: document.getElementById('by-payment'),
   bankTitle: document.getElementById('bank-title'),
@@ -87,6 +109,8 @@ const els = {
   bankInitial: document.getElementById('bank-initial'),
   settingsError: document.getElementById('settings-error'),
   recordCount: document.getElementById('record-count'),
+  rateText: document.getElementById('rate-text'),
+  rateBtn: document.getElementById('rate-btn'),
   exportBtn: document.getElementById('export-btn'),
   shareBtn: document.getElementById('share-btn'),
   importBtn: document.getElementById('import-btn'),
@@ -164,25 +188,48 @@ function formatDayLabel(dateStr) {
   return label;
 }
 
-// 显示欧元金额
-function formatEuro(amount) {
-  return euroFormatter.format(amount);
+// 日期显示成“12月9日”（不带年份，用在汇率说明里）
+function shortDate(dateStr) {
+  const [, m, d] = dateStr.split('-').map(Number); // 开头的逗号表示“年份不要”
+  return `${m}月${d}日`;
 }
 
-// 欧元换成“分”（整数）。
+// 显示金额。currency 是 'EUR'（欧元，默认）或 'CNY'（人民币）
+function formatMoney(amount, currency = 'EUR') {
+  return moneyFormatters[currency].format(amount);
+}
+
+// 显示欧元金额（预算这类只有欧元的地方用）
+function formatEuro(amount) {
+  return formatMoney(amount, 'EUR');
+}
+
+// 金额换成“分”（整数）。
 // 电脑算小数会有误差（比如 0.1 + 0.2 = 0.30000000000000004），
 // 所以加总时先换成整数的“分”来加，最后再除以 100
-function toCents(euro) {
-  return Math.round(euro * 100);
+function toCents(amount) {
+  return Math.round(amount * 100);
 }
 
-// 把一组记录的金额加起来，结果是欧元
-function sumAmount(records) {
+// 把一组记录里某一种钱的金额加起来。
+// sumAmount(记录, 'EUR') 只加欧元的，sumAmount(记录, 'CNY') 只加人民币的
+function sumAmount(records, currency) {
   let cents = 0;
   records.forEach((r) => {
-    cents += toCents(r.amount);
+    if (r.currency === currency) cents += toCents(r.amount);
   });
   return cents / 100;
+}
+
+// 把一组记录按币种分别加总，显示成 “€12.50 + ¥88.00”。
+// 哪种钱是 0 就不显示；两种都是 0 时显示 “€0.00”
+function formatTotals(records) {
+  const parts = [];
+  CURRENCY_CODES.forEach((cur) => {
+    const total = sumAmount(records, cur);
+    if (total > 0) parts.push(formatMoney(total, cur));
+  });
+  return parts.length > 0 ? parts.join(' + ') : formatEuro(0);
 }
 
 // 把用户输入的文字变成金额数字。
@@ -228,7 +275,8 @@ function showToast(message) {
 // 全部数据长这样（导出的备份文件也是这个样子）：
 // {
 //   version: 1,
-//   records: [ { id, amount, date, category, payment, note, createdAt }, ... ],
+//   records: [ { id, amount, currency, date, category, payment, note, createdAt }, ... ],
+//   （amount 是这笔钱原本的金额，currency 说明它是欧元 'EUR' 还是人民币 'CNY'）
 //   settings: { bankStart: "2026-12-09", bankInitial: 12000 }
 // }
 
@@ -254,6 +302,9 @@ function normalizeRecord(r, index, usedIds) {
   // 如果是旧名字，先换成新名字（|| 的意思是：左边没有结果就用右边的）
   const payment = OLD_PAYMENT_NAMES[r.payment] || r.payment;
   if (!PAYMENTS.includes(payment)) throw new Error(`${where}的付款方式“${r.payment}”不认识`);
+  // 旧版本的记录没有币种，那时只能记欧元，所以没有就当作欧元
+  const currency = r.currency === undefined ? 'EUR' : r.currency;
+  if (!CURRENCY_CODES.includes(currency)) throw new Error(`${where}的币种“${r.currency}”不认识`);
 
   // 编号缺失或重复时，重新发一个新编号
   let id = typeof r.id === 'string' && r.id ? r.id : makeId();
@@ -263,6 +314,7 @@ function normalizeRecord(r, index, usedIds) {
   return {
     id,
     amount: toCents(amount) / 100, // 只保留两位小数
+    currency,
     date: r.date,
     category: r.category,
     payment,
@@ -322,10 +374,70 @@ function saveData() {
   }
 }
 
+// ---------- 汇率 ----------
+
+// 读取上次存下的汇率。没有或者坏了就返回 null
+function loadRate() {
+  try {
+    const info = JSON.parse(localStorage.getItem(RATE_KEY));
+    if (info && Number.isFinite(info.rate) && info.rate > 0 && isDateString(info.date)) return info;
+  } catch (err) {
+    // 读不出来就当作没有
+  }
+  return null;
+}
+
+// 联网获取最新汇率。成功返回 true，失败返回 false（失败时继续用上次的汇率）。
+// async / await：联网要等一会儿，await 表示“等结果回来再往下走”，等的时候页面照常能用
+async function fetchRate() {
+  let ok = false;
+  try {
+    // cache: 'no-cache'：让浏览器每次都去问一下有没有新汇率，而不是直接用旧的缓存
+    const response = await fetch(RATE_URL, { cache: 'no-cache' });
+    if (!response.ok) throw new Error(`服务器返回 ${response.status}`);
+    const json = await response.json();
+    const rate = json && json.rates ? json.rates.CNY : undefined;
+    if (!Number.isFinite(rate) || rate <= 0 || !isDateString(json.date)) {
+      throw new Error('汇率数据格式不对');
+    }
+    rateInfo = { rate, date: json.date, fetchedAt: Date.now() };
+    try {
+      localStorage.setItem(RATE_KEY, JSON.stringify(rateInfo));
+    } catch (e) {
+      // 存不进去也没关系，这次还能用
+    }
+    ok = true;
+  } catch (err) {
+    console.warn('获取汇率失败，继续用上次的汇率', err);
+  }
+  // 不管成功失败，都把用到汇率的地方重新画一下
+  renderAmountHint();
+  renderStats();
+  renderRateText();
+  return ok;
+}
+
+// 汇率是不是太旧了（或者根本没有），需要重新获取
+function rateIsStale() {
+  return !rateInfo || Date.now() - rateInfo.fetchedAt > RATE_MAX_AGE;
+}
+
+// 人民币约合多少欧元。还没有汇率时返回 null
+function toEuroApprox(cny) {
+  if (!rateInfo) return null;
+  return Math.round((cny / rateInfo.rate) * 100) / 100;
+}
+
+// 汇率的简短说明，比如 “12月9日汇率 1€ = 7.26¥”
+function rateShortText() {
+  return `${shortDate(rateInfo.date)}汇率 1€ = ${rateInfo.rate.toFixed(2)}¥`;
+}
+
 // ---------------------------------------------------------
 // 5. 程序运行时的“状态”
 // ---------------------------------------------------------
 let data = loadData();                         // 全部数据
+let rateInfo = loadRate();                     // 汇率，比如 { rate: 7.2617, date: "2026-12-09", fetchedAt: … }；还没有时是 null
 let currentMonth = monthKey(todayString());    // 明细和统计页正在看的月份，比如 "2026-12"
 let editingId = null;                          // 正在修改的记录编号；null 表示在新增
 
@@ -392,7 +504,7 @@ function setRadio(name, value) {
 }
 
 // 把表单恢复成“新增”的初始样子。
-// 付款方式不清空：连续记几笔时通常用的是同一种付款方式
+// 付款方式和币种不清空：连续记几笔时通常用的是同一种付款方式、同一种钱
 function resetForm() {
   editingId = null;
   els.amount.value = '';
@@ -400,6 +512,8 @@ function resetForm() {
   els.note.value = '';
   setRadio('category', '');
   if (!getRadio('payment')) setRadio('payment', BANK_CARD);
+  if (!getRadio('currency')) setRadio('currency', 'EUR');
+  renderAmountHint();
   els.formError.textContent = '';
   els.submitBtn.textContent = '记一笔';
   els.cancelBtn.hidden = true;
@@ -413,6 +527,7 @@ function handleSubmit(event) {
   event.preventDefault(); // 阻止表单默认的“提交后刷新页面”
 
   const amount = parseMoney(els.amount.value);
+  const currency = getRadio('currency') || 'EUR';
   const date = els.date.value;
   const category = getRadio('category');
   const payment = getRadio('payment');
@@ -441,7 +556,7 @@ function handleSubmit(event) {
     // 修改：找到原来那笔记录，把新内容填进去
     const record = data.records.find((r) => r.id === editingId);
     if (record) {
-      Object.assign(record, { amount, date, category, payment, note });
+      Object.assign(record, { amount, currency, date, category, payment, note });
     }
     if (!saveData()) return;
     currentMonth = monthKey(date); // 明细页跳到这笔记录所在的月份
@@ -454,6 +569,7 @@ function handleSubmit(event) {
     data.records.push({
       id: makeId(),
       amount,
+      currency,
       date,
       category,
       payment,
@@ -466,7 +582,7 @@ function handleSubmit(event) {
     }
     resetForm();
     renderAll();
-    showToast(`已记下 ${formatEuro(amount)}`);
+    showToast(`已记下 ${formatMoney(amount, currency)}`);
   }
 }
 
@@ -476,23 +592,45 @@ function startEdit(id) {
   if (!record) return;
   editingId = id;
   els.amount.value = String(record.amount);
+  setRadio('currency', record.currency);
   els.date.value = record.date;
   setRadio('category', record.category);
   setRadio('payment', record.payment);
   els.note.value = record.note;
+  renderAmountHint();
   els.formError.textContent = '';
   els.submitBtn.textContent = '保存修改';
   els.cancelBtn.hidden = false;
   showPage('add');
 }
 
-// “记一笔”页下方的小结：今天和本月一共花了多少
+// 金额输入框：把前面的符号换成当前币种（€ 或 ¥），
+// 选人民币时，在下面显示“约合多少欧元”
+function renderAmountHint() {
+  const currency = getRadio('currency') || 'EUR';
+  els.currencySymbol.textContent = CURRENCIES[currency].symbol;
+
+  if (currency !== 'CNY') {
+    els.amountHint.textContent = '';
+    return;
+  }
+  if (!rateInfo) {
+    els.amountHint.textContent = '汇率还没获取到，联网后会自动获取';
+    return;
+  }
+  const amount = parseMoney(els.amount.value);
+  els.amountHint.textContent = amount === null
+    ? `按${rateShortText()}`
+    : `≈ ${formatEuro(toEuroApprox(amount))}（${rateShortText()}）`;
+}
+
+// “记一笔”页下方的小结：今天和本月一共花了多少（欧元和人民币分开写）
 function renderAddSummary() {
   const today = todayString();
   const thisMonth = monthKey(today);
-  const todayTotal = sumAmount(data.records.filter((r) => r.date === today));
-  const monthTotal = sumAmount(data.records.filter((r) => monthKey(r.date) === thisMonth));
-  els.addSummary.textContent = `今天已花 ${formatEuro(todayTotal)} · 本月已花 ${formatEuro(monthTotal)}`;
+  const todayRecords = data.records.filter((r) => r.date === today);
+  const monthRecords = data.records.filter((r) => monthKey(r.date) === thisMonth);
+  els.addSummary.textContent = `今天已花 ${formatTotals(todayRecords)} · 本月已花 ${formatTotals(monthRecords)}`;
 }
 
 // ---------------------------------------------------------
@@ -540,7 +678,7 @@ function renderList() {
     const head = el('div', 'day-head');
     head.append(
       el('span', '', formatDayLabel(date)),
-      el('span', '', `支出 ${formatEuro(sumAmount(dayRecords))}`)
+      el('span', '', `支出 ${formatTotals(dayRecords)}`)
     );
     group.append(head);
     dayRecords.forEach((r) => group.append(renderRecordItem(r)));
@@ -557,7 +695,7 @@ function renderRecordItem(r) {
   main.type = 'button';
   main.dataset.action = 'edit';
   main.dataset.id = r.id;
-  main.setAttribute('aria-label', `修改：${r.category} ${formatEuro(r.amount)}`);
+  main.setAttribute('aria-label', `修改：${r.category} ${formatMoney(r.amount, r.currency)}`);
 
   const text = el('span', 'record-text');
   const sub = r.note ? `${r.payment} · ${r.note}` : r.payment;
@@ -566,7 +704,7 @@ function renderRecordItem(r) {
   main.append(
     el('span', 'record-icon', CATEGORY_ICONS[r.category] || '📦'),
     text,
-    el('span', 'record-amount', formatEuro(r.amount))
+    el('span', 'record-amount', formatMoney(r.amount, r.currency))
   );
 
   const del = el('button', 'record-delete', '删除');
@@ -582,7 +720,9 @@ function renderRecordItem(r) {
 function deleteRecord(id) {
   const record = data.records.find((r) => r.id === id);
   if (!record) return;
-  const ok = confirm(`确定删除这笔记录吗？\n${record.date}  ${record.category}  ${formatEuro(record.amount)}`);
+  const ok = confirm(
+    `确定删除这笔记录吗？\n${record.date}  ${record.category}  ${formatMoney(record.amount, record.currency)}`
+  );
   if (!ok) return;
 
   const before = data.records;
@@ -600,11 +740,12 @@ function deleteRecord(id) {
 // 9. 统计
 // ---------------------------------------------------------
 
-// 按某个字段分组加总。
-// sumBy(记录, 'category') → { '餐饮': 120.5, '交通': 30 }
-function sumBy(records, field) {
+// 按某个字段分组，把某一种钱加总。
+// sumBy(记录, 'category', 'EUR') → { '餐饮': 120.5, '交通': 30 }（只算欧元的）
+function sumBy(records, field, currency) {
   const cents = {};
   records.forEach((r) => {
+    if (r.currency !== currency) return; // 不是这种钱就跳过
     const key = r[field];
     cents[key] = (cents[key] || 0) + toCents(r.amount);
   });
@@ -618,54 +759,97 @@ function sumBy(records, field) {
 function renderStats() {
   updateMonthLabels();
   const records = recordsOfMonth(currentMonth);
-  const total = sumAmount(records);
-  const isThisMonth = currentMonth === monthKey(todayString());
+  const eurTotal = sumAmount(records, 'EUR');
+  const cnyTotal = sumAmount(records, 'CNY');
+  const prefix = currentMonth === monthKey(todayString()) ? '本月' : monthLabel(currentMonth);
 
-  els.statsTotalLabel.textContent = isThisMonth ? '本月总支出' : `${monthLabel(currentMonth)}总支出`;
-  els.statsTotal.textContent = formatEuro(total);
+  // 这个月有人民币支出时，大数字明确写成“欧元支出”；没有人民币时还叫“总支出”
+  els.statsTotalLabel.textContent = cnyTotal > 0 ? `${prefix}欧元支出` : `${prefix}总支出`;
+  els.statsTotal.textContent = formatEuro(eurTotal);
   els.statsCount.textContent = `共 ${records.length} 笔`;
+  renderCnyTotal(prefix, eurTotal, cnyTotal);
 
-  renderBreakdown(els.byCategory, CATEGORIES, sumBy(records, 'category'), total);
-  renderBreakdown(els.byPayment, PAYMENTS, sumBy(records, 'payment'), total);
+  renderBreakdown(els.byCategory, CATEGORIES, records, 'category');
+  renderBreakdown(els.byPayment, PAYMENTS, records, 'payment');
   renderBankCard();
 }
 
-// 画出“按分类 / 按付款方式”的汇总：每一行有名称、占比、金额和一根横条
-function renderBreakdown(container, names, sums, total) {
+// 统计页大数字下面的人民币支出：人民币总数 + 约合多少欧元（参考）
+function renderCnyTotal(prefix, eurTotal, cnyTotal) {
+  const box = els.statsCny;
+  box.innerHTML = '';
+  box.hidden = cnyTotal <= 0; // 这个月没有人民币支出就整块隐藏
+  if (cnyTotal <= 0) return;
+
+  box.append(
+    el('div', 'hero-label', `${prefix}人民币支出`),
+    el('div', 'hero-cny-value', formatMoney(cnyTotal, 'CNY'))
+  );
+
+  const approx = toEuroApprox(cnyTotal);
+  if (approx === null) {
+    box.append(el('div', 'hero-sub', '汇率还没获取到，暂时算不出约合多少欧元'));
+    return;
+  }
+  // 欧元 + 人民币约合的欧元 = 两种钱一共大约花了多少欧元（只是参考）
+  const combined = (toCents(eurTotal) + toCents(approx)) / 100;
+  box.append(
+    el('div', 'hero-sub', `约合 ${formatEuro(approx)} · 两种合计约 ${formatEuro(combined)}`),
+    el('div', 'hero-sub', `按${rateShortText()}`)
+  );
+}
+
+// 画出“按分类 / 按付款方式”的汇总。
+// 欧元和人民币分开：每种钱一组，各有各的占比和横条；只有一种钱时就不加小标题
+function renderBreakdown(container, names, records, field) {
   container.innerHTML = '';
 
-  // 只显示花过钱的项目，按金额从大到小排
-  const items = names
-    .filter((name) => sums[name] > 0)
-    .sort((a, b) => sums[b] - sums[a]);
-
-  if (items.length === 0) {
+  // 这个月用到了哪几种钱
+  const usedCurrencies = CURRENCY_CODES.filter((cur) => sumAmount(records, cur) > 0);
+  if (usedCurrencies.length === 0) {
     container.append(el('p', 'hint', '这个月还没有支出'));
     return;
   }
 
-  items.forEach((name) => {
-    const amount = sums[name];
-    const share = total > 0 ? amount / total : 0; // 占总支出的比例（0 ~ 1）
-    // 比例太小、四舍五入会变成 0% 时，显示成 “<1%”，免得看起来像没花钱
-    const percent = share < 0.005 ? '<1' : Math.round(share * 100);
+  usedCurrencies.forEach((cur) => {
+    const group = el('div', 'bd-group');
+    if (usedCurrencies.length > 1) {
+      group.append(el('div', 'bd-currency', `${CURRENCIES[cur].name}（${CURRENCIES[cur].symbol}）`));
+    }
+    const sums = sumBy(records, field, cur);
+    const total = sumAmount(records, cur);
 
-    const row = el('div', 'bd-row');
-    const head = el('div', 'bd-head');
-    const nameBox = el('span', 'bd-name');
-    const icon = CATEGORY_ICONS[name];
-    nameBox.append(icon ? `${icon} ${name}` : name, el('span', 'bd-pct', `${percent}%`));
-    head.append(nameBox, el('span', 'bd-amount', formatEuro(amount)));
+    // 只显示花过钱的项目，按金额从大到小排
+    names
+      .filter((name) => sums[name] > 0)
+      .sort((a, b) => sums[b] - sums[a])
+      .forEach((name) => group.append(renderBreakdownRow(name, sums[name], total, cur)));
 
-    // 横条的长度 = 占比，比如 35% 就是 35% 宽
-    const bar = el('div', 'bd-bar');
-    const fill = el('div', 'bd-bar-fill');
-    fill.style.width = `${share * 100}%`;
-    bar.append(fill);
-
-    row.append(head, bar);
-    container.append(row);
+    container.append(group);
   });
+}
+
+// 汇总里的一行：名称、占比、金额，下面一根横条
+function renderBreakdownRow(name, amount, total, currency) {
+  const share = total > 0 ? amount / total : 0; // 占这种钱总支出的比例（0 ~ 1）
+  // 比例太小、四舍五入会变成 0% 时，显示成 “<1%”，免得看起来像没花钱
+  const percent = share < 0.005 ? '<1' : Math.round(share * 100);
+
+  const row = el('div', 'bd-row');
+  const head = el('div', 'bd-head');
+  const nameBox = el('span', 'bd-name');
+  const icon = CATEGORY_ICONS[name];
+  nameBox.append(icon ? `${icon} ${name}` : name, el('span', 'bd-pct', `${percent}%`));
+  head.append(nameBox, el('span', 'bd-amount', formatMoney(amount, currency)));
+
+  // 横条的长度 = 占比，比如 35% 就是 35% 宽
+  const bar = el('div', 'bd-bar');
+  const fill = el('div', 'bd-bar-fill');
+  fill.style.width = `${share * 100}%`;
+  bar.append(fill);
+
+  row.append(head, bar);
+  return row;
 }
 
 // 预算期的最后一天 = 开始日期加一年、再减一天。
@@ -696,7 +880,10 @@ function calcBank() {
   const periodRecords = data.records.filter(
     (r) => r.payment === BANK_CARD && r.date >= bankStart && r.date <= bankEnd
   );
-  const used = sumAmount(periodRecords);
+  // SG 是欧元账户，预算只算欧元的支出；
+  // 如果有用 SG 卡记成人民币的，单独加出来，在卡片上提醒一下
+  const used = sumAmount(periodRecords, 'EUR');
+  const cnyUsed = sumAmount(periodRecords, 'CNY');
   const remaining = (toCents(bankInitial) - toCents(used)) / 100;
 
   // 一年分成 12 个“预算月”，每个都从开始日期的那一天算起（比如每月 9 号）。
@@ -710,7 +897,7 @@ function calcBank() {
   // 平均每月还能花多少（没有剩余月份时不算）
   const perMonth = monthsLeft > 0 ? Math.floor((remaining / monthsLeft) * 100) / 100 : null;
 
-  return { bankStart, bankEnd, bankInitial, used, remaining, monthsLeft, perMonth };
+  return { bankStart, bankEnd, bankInitial, used, cnyUsed, remaining, monthsLeft, perMonth };
 }
 
 // 画出 SG 银行卡的预算卡片
@@ -722,9 +909,15 @@ function renderBankCard() {
   // 预算期，比如“2026年12月9日 – 2027年12月8日”
   box.append(el('p', 'hint', `${formatFullDate(bank.bankStart)} – ${formatFullDate(bank.bankEnd)}`));
 
+  // 用 SG 卡记成人民币的支出没算进预算，提醒一下（没有就是 null）
+  const cnyNote = bank.cnyUsed > 0
+    ? el('p', 'hint', `另有 ${formatMoney(bank.cnyUsed, 'CNY')} 用 SG银行卡 记成了人民币，没算进预算（预算只算欧元）。`)
+    : null;
+
   // 还没填初始金额：只显示已用，并提示去设置
   if (bank.bankInitial <= 0) {
     box.append(el('p', 'hint', `这段时间已用 ${formatEuro(bank.used)}。`));
+    if (cnyNote) box.append(cnyNote);
     box.append(el('p', 'hint', '还没有填写初始金额，填好后就能看到还剩多少、每月还能花多少。'));
     const goBtn = el('button', 'btn btn-secondary', '去设置');
     goBtn.type = 'button';
@@ -766,6 +959,7 @@ function renderBankCard() {
   if (bank.remaining < 0) {
     box.append(el('p', 'warning-text', `⚠️ 已超出预算 ${formatEuro(-bank.remaining)}`));
   }
+  if (cnyNote) box.append(cnyNote);
 }
 
 // 一个数字格子：上面小字标题，下面大数字
@@ -789,6 +983,24 @@ function renderSettings() {
   els.bankInitial.value = data.settings.bankInitial > 0 ? String(data.settings.bankInitial) : '';
   els.settingsError.textContent = '';
   els.recordCount.textContent = `目前一共有 ${data.records.length} 笔记录。`;
+  renderRateText();
+}
+
+// 设置页显示当前汇率
+function renderRateText() {
+  els.rateText.textContent = rateInfo
+    ? `1 € = ${rateInfo.rate.toFixed(4)} ¥（${formatFullDate(rateInfo.date)}）`
+    : '还没获取到汇率（需要联网）';
+}
+
+// 点“刷新汇率”时运行
+async function handleRateRefresh() {
+  els.rateBtn.disabled = true; // 获取期间先让按钮不能再点
+  els.rateBtn.textContent = '正在获取…';
+  const ok = await fetchRate();
+  els.rateBtn.disabled = false;
+  els.rateBtn.textContent = '刷新汇率';
+  showToast(ok ? `汇率已更新：1 € = ${rateInfo.rate.toFixed(4)} ¥` : '获取汇率失败，请检查网络');
 }
 
 // 在开始日期下面显示“到哪天结束”，选日期时会马上更新
@@ -920,9 +1132,11 @@ function init() {
     resetForm();
     showPage('list');
   });
-  // 用户一改表单，就把之前的红字提示清掉
+  // 用户一改表单（打字、切换币种等），就把之前的红字提示清掉，
+  // 并更新金额前面的符号和“约合多少欧元”
   els.form.addEventListener('input', () => {
     els.formError.textContent = '';
+    renderAmountHint();
   });
 
   // 月份切换（明细页和统计页的按钮都在这里处理）
@@ -949,6 +1163,7 @@ function init() {
   // 选了开始日期就马上更新结束日期（有的手机只触发 change，有的只触发 input，所以两个都听）
   els.bankStart.addEventListener('input', updateBankEndHint);
   els.bankStart.addEventListener('change', updateBankEndHint);
+  els.rateBtn.addEventListener('click', handleRateRefresh);
   els.exportBtn.addEventListener('click', exportData);
   els.shareBtn.hidden = !canShareFiles();
   els.shareBtn.addEventListener('click', shareData);
@@ -967,6 +1182,7 @@ function init() {
     renderAddSummary();
     renderList();
     renderStats();
+    if (rateIsStale()) fetchRate(); // 汇率太旧了就顺便更新一下
   });
 
   // 请求浏览器“尽量不要自动清理本网站的数据”（不是所有浏览器都支持，不支持也没关系）
@@ -975,6 +1191,9 @@ function init() {
   }
 
   renderAll();
+
+  // 每次打开网页都联网取一次最新汇率（取的时候页面照常能用，取到后自动刷新显示）
+  fetchRate();
 }
 
 init();

@@ -167,6 +167,63 @@ input[type="date"] {
   appearance: none;
 }
 
+/* 标题和右边的小控件放在同一行（“金额”和币种切换） */
+.field-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.field-label-row .field-label {
+  margin-bottom: 0;
+}
+
+/* 分段切换（€ 欧元 / ¥ 人民币）：两个单选框做成一个左右切换的小开关 */
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.segmented label {
+  position: relative;
+}
+
+/* 和分类按钮一样：藏起真正的单选框，只显示后面的文字块 */
+.segmented input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.segmented span {
+  display: block;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--text-2);
+  user-select: none;
+}
+
+.segmented input:checked + span {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.segmented input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* 输入框下方的小字补充说明 */
 .field-note {
   display: block;
@@ -460,6 +517,40 @@ input.amount-input {
 .hero-sub {
   font-size: 14px;
   color: var(--text-2);
+}
+
+/* 统计页大数字下面的人民币支出，用一条细线和欧元部分隔开 */
+.hero-cny {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+}
+
+.hero-cny-value {
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 2px 0 4px;
+  word-break: break-all;
+}
+
+/* 汇总里同时有欧元和人民币时，每种钱一组，组和组之间空开一点 */
+.bd-group + .bd-group {
+  margin-top: 18px;
+}
+
+/* 每组上面的小标题：“欧元（€）”“人民币（¥）” */
+.bd-currency {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* 设置页的当前汇率 */
+.rate-text {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 600;
 }
 
 /* 分类/付款方式汇总的每一行：上面是名称和金额，下面是条形 */

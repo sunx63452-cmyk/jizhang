@@ -16,15 +16,15 @@
   <meta name="apple-mobile-web-app-title" content="记账本">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>记账本</title>
-  <!-- 版本号 ?v=7：
+  <!-- 版本号 ?v=8：
        手机浏览器会把下载过的文件存起来，下次直接用旧的，所以改了代码手机上可能还看到老样子。
        文件名后面加上 ?v=版本号，版本号一变，浏览器就知道这是新文件，会重新下载。
        ★ 每次改完代码，把下面两处 ?v= 后面的数字都加 1（两处要一样）★ -->
   <!-- 引入样式文件（外观都写在 style.css 里） -->
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
   <!-- 引入脚本文件（功能都写在 app.js 里）。
        defer 的意思是：等整个页面的 HTML 读完了再运行脚本，这样脚本里一定能找到页面元素 -->
-  <script src="app.js?v=7" defer></script>
+  <script src="app.js?v=8" defer></script>
 </head>
 <body>
   <!-- ============ 顶部标题栏 ============ -->
@@ -78,7 +78,7 @@
 
         <div class="field">
           <span class="field-label">付款方式</span>
-          <div id="payment-options" class="chips chips-2" role="radiogroup" aria-label="付款方式"></div>
+          <div id="payment-options" class="chips chips-3" role="radiogroup" aria-label="付款方式"></div>
         </div>
 
         <label class="field">

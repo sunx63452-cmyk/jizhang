@@ -55,7 +55,7 @@ const CATEGORY_ICONS = {
 };
 
 // 付款方式列表（排在第一个的会是默认选中的）
-const PAYMENTS = ['SG银行卡', '微信支付', '中国银行秀隽卡副卡'];
+const PAYMENTS = ['SG银行卡', '微信支付', 'VISA卡'];
 
 // 需要算“一年预算”的那张卡：SG（法国兴业银行）的卡
 const BANK_CARD = 'SG银行卡';
@@ -64,7 +64,8 @@ const BANK_CARD = 'SG银行卡';
 // 读取旧数据或旧备份时会自动换成新名字，这样以前记的账不会因为“名字不认识”而导入失败
 const OLD_PAYMENT_NAMES = {
   '法国银行卡': 'SG银行卡',
-  '信用卡': '中国银行秀隽卡副卡',
+  '信用卡': 'VISA卡',
+  '中国银行秀隽卡副卡': 'VISA卡', // 中行那张卡后来改名叫“VISA卡”
   '微信': '微信支付',
 };
 
@@ -511,13 +512,18 @@ function renderOptions(container, name, options) {
     input.type = 'radio';
     input.name = name;
     input.value = option;
-    // 看得见的按钮：有图标的（分类）把图标和文字分开放，CSS 会把它们排成“图标在上、文字在下”
+    // 看得见的按钮：有图标的（分类）把图标和文字分开放，再加上 chip-tile，
+    // CSS 会把它排成“图标在上、文字在下”的小方块；没图标的（付款方式）就是普通的一行字
     const span = el('span');
     const icon = CATEGORY_ICONS[option];
-    if (icon) span.append(el('span', 'chip-icon', icon), el('span', 'chip-text', option));
-    else span.textContent = option;
+    if (icon) {
+      span.classList.add('chip-tile');
+      span.append(el('span', 'chip-icon', icon), el('span', 'chip-text', option));
+    } else {
+      span.textContent = option;
+    }
     label.append(input, span);
-    // 名字太长（8 个字及以上，比如“中国银行秀隽卡副卡”）的按钮占满一整行，免得文字被挤成两行
+    // 名字太长（8 个字及以上）的按钮占满一整行，免得文字被挤成两行。现在的选项都没这么长，以后加长名字时会用上
     if (option.length >= 8) label.classList.add('chip-wide');
     container.append(label);
   });

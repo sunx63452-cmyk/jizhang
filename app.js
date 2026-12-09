@@ -144,6 +144,9 @@ const els = {
   importFile: document.getElementById('import-file'),
   // 其他
   toast: document.getElementById('toast'),
+  updateBanner: document.getElementById('update-banner'),
+  updateBtn: document.getElementById('update-btn'),
+  appVersion: document.getElementById('app-version'),
 };
 
 // ---------------------------------------------------------
@@ -1143,7 +1146,50 @@ async function importData(file) {
 }
 
 // ---------------------------------------------------------
-// 11. 启动：绑定各种点击事件，第一次画出页面
+// 11. 检查网页有没有新版本
+// ---------------------------------------------------------
+// 手机浏览器会把网页文件存起来（缓存），改了代码以后手机上可能一段时间里还是老样子。
+// 所以每次打开时，悄悄去服务器拿一下最新的 index.html，看看里面的版本号（app.js?v=几）。
+// 和手机上正在用的版本号不一样，就在页面顶部提示“有新版本”，点一下就更新。
+
+// 从一段文字里找出 “app.js?v=7” 里的版本号 “7”，找不到返回 null
+function findVersion(text) {
+  const match = String(text).match(/app\.js\?v=([\w.-]+)/);
+  return match ? match[1] : null;
+}
+
+// 手机上正在用的版本号：从当前页面的 <script src="app.js?v=7"> 里读出来
+const APP_VERSION = findVersion(document.querySelector('script[src*="app.js"]').getAttribute('src'));
+
+async function checkForUpdate() {
+  try {
+    // cache: 'no-store'：不用手机里存的旧文件，直接问服务器要最新的
+    const response = await fetch('index.html', { cache: 'no-store' });
+    if (!response.ok) return;
+    const latest = findVersion(await response.text());
+    if (latest && latest !== APP_VERSION) els.updateBanner.hidden = false;
+  } catch (err) {
+    // 没网就下次再查
+  }
+}
+
+// 点“点这里更新”：把手机里存的旧网页换成新的，再重新打开页面。
+// 只更新网页本身，记账数据存在 localStorage 里，不受影响
+async function applyUpdate() {
+  els.updateBtn.disabled = true;
+  els.updateBtn.textContent = '正在更新…';
+  try {
+    // cache: 'reload'：从服务器重新下载，并顺便把手机里存的旧文件换掉。
+    // 网址 “/jizhang/” 和 “/jizhang/index.html” 在浏览器眼里是两个文件，所以两个都换
+    await Promise.all([fetch('./', { cache: 'reload' }), fetch('index.html', { cache: 'reload' })]);
+  } catch (err) {
+    // 下载失败也照样重新打开，最多还是旧版
+  }
+  location.reload();
+}
+
+// ---------------------------------------------------------
+// 12. 启动：绑定各种点击事件，第一次画出页面
 // ---------------------------------------------------------
 function init() {
   // 生成分类和付款方式按钮
@@ -1213,6 +1259,7 @@ function init() {
     renderList();
     renderStats();
     if (rateIsStale()) fetchRate(); // 汇率太旧了就顺便更新一下
+    checkForUpdate();               // 顺便看看网页有没有新版本
   });
 
   // 请求浏览器“尽量不要自动清理本网站的数据”（不是所有浏览器都支持，不支持也没关系）
@@ -1224,6 +1271,11 @@ function init() {
 
   // 每次打开网页都联网取一次最新汇率（取的时候页面照常能用，取到后自动刷新显示）
   fetchRate();
+
+  // 网页版本：设置页显示当前版本号；检查服务器上有没有更新的版本
+  els.appVersion.textContent = `当前网页版本：第 ${APP_VERSION} 版`;
+  els.updateBtn.addEventListener('click', applyUpdate);
+  checkForUpdate();
 }
 
 init();

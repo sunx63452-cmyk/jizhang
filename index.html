@@ -16,11 +16,15 @@
   <meta name="apple-mobile-web-app-title" content="记账本">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>记账本</title>
+  <!-- 版本号 ?v=7：
+       手机浏览器会把下载过的文件存起来，下次直接用旧的，所以改了代码手机上可能还看到老样子。
+       文件名后面加上 ?v=版本号，版本号一变，浏览器就知道这是新文件，会重新下载。
+       ★ 每次改完代码，把下面两处 ?v= 后面的数字都加 1（两处要一样）★ -->
   <!-- 引入样式文件（外观都写在 style.css 里） -->
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=7">
   <!-- 引入脚本文件（功能都写在 app.js 里）。
        defer 的意思是：等整个页面的 HTML 读完了再运行脚本，这样脚本里一定能找到页面元素 -->
-  <script src="app.js" defer></script>
+  <script src="app.js?v=7" defer></script>
 </head>
 <body>
   <!-- ============ 顶部标题栏 ============ -->
@@ -29,6 +33,12 @@
   </header>
 
   <main>
+    <!-- 发现网站有新版本时显示的提示条（平时隐藏） -->
+    <div id="update-banner" class="update-banner" role="status" hidden>
+      <span>网页有新版本了</span>
+      <button id="update-btn" type="button">点这里更新</button>
+    </div>
+
     <!-- ============ 页面 1：记一笔 ============
          四个页面都写在同一个 HTML 里，同一时间只显示带 active 的那一个（这就是“单页”） -->
     <section id="page-add" class="page active">
@@ -181,6 +191,8 @@
         <h2 class="card-title">小提示</h2>
         <p class="hint">iPhone：用 Safari 打开本页 → 点底部“分享”按钮 → “添加到主屏幕”。之后从桌面图标打开，用起来像 App，数据也更不容易被系统清理。</p>
         <p class="hint">安卓：用 Chrome 打开本页 → 右上角菜单 → “添加到主屏幕”。</p>
+        <!-- 当前网页的版本号，由 app.js 填进来，方便确认手机上是不是最新版 -->
+        <p id="app-version" class="hint"></p>
       </div>
     </section>
   </main>

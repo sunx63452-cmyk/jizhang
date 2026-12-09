@@ -16,15 +16,15 @@
   <meta name="apple-mobile-web-app-title" content="记账本">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>记账本</title>
-  <!-- 版本号 ?v=11：
+  <!-- 版本号 ?v=12：
        手机浏览器会把下载过的文件存起来，下次直接用旧的，所以改了代码手机上可能还看到老样子。
        文件名后面加上 ?v=版本号，版本号一变，浏览器就知道这是新文件，会重新下载。
        ★ 每次改完代码，把下面两处 ?v= 后面的数字都加 1（两处要一样）★ -->
   <!-- 引入样式文件（外观都写在 style.css 里） -->
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
   <!-- 引入脚本文件（功能都写在 app.js 里）。
        defer 的意思是：等整个页面的 HTML 读完了再运行脚本，这样脚本里一定能找到页面元素 -->
-  <script src="app.js?v=11" defer></script>
+  <script src="app.js?v=12" defer></script>
 </head>
 <body>
   <!-- ============ 顶部标题栏 ============ -->
@@ -42,17 +42,29 @@
     <!-- ============ 页面 1：记一笔 ============
          四个页面都写在同一个 HTML 里，同一时间只显示带 active 的那一个（这就是“单页”） -->
     <section id="page-add" class="page active">
-      <!-- AI 智能录入：打一句话或选一张图片，让 AI 帮忙填表（修改记录时 app.js 会把它藏起来） -->
+      <!-- AI 智能录入：让 AI 帮忙填表（修改记录时 app.js 会把它藏起来）。有两种用法：
+           1. 没填密钥（免费）：借助手机上的 Claude App。复制说明 → 在 Claude App 里粘贴、发送 → 把回答复制回来
+           2. 填了密钥（要另外充值）：在这里直接打字或选图片，一步识别 -->
       <div id="ai-card" class="card ai-card">
         <h2 class="card-title">✨ AI 智能录入</h2>
 
-        <!-- 还没填 AI 密钥时显示这一块 -->
-        <div id="ai-setup">
-          <p class="hint">打一句话，或者拍一张小票、账单截图，AI 帮你自动填好。要先在“设置”里填好 AI 密钥。</p>
-          <button id="ai-setup-btn" class="btn btn-secondary" type="button">去设置</button>
+        <!-- 没填密钥时：免费的“Claude App 中转”。记账本自己不联网 -->
+        <div id="ai-bridge">
+          <p class="hint">免费：借助手机上的 Claude App 识别一句话、小票或账单截图，不花额外的钱。</p>
+          <p class="ai-step"><b>①</b> 点下面的按钮复制说明，打开 Claude App 开一个新对话，粘贴，再接着打一句话或附上截图，发送。</p>
+          <button id="ai-copy-btn" class="btn btn-secondary" type="button">📋 复制给 Claude 的说明</button>
+          <!-- 手机不让网页直接复制时，把说明显示在这里，让用户自己长按复制 -->
+          <textarea id="ai-prompt-text" class="ai-prompt-text" rows="6" readonly hidden
+                    aria-label="给 Claude 的说明"></textarea>
+          <p class="ai-step"><b>②</b> Claude 回答后，点它回答下面的“复制”，回到这里点“读取回答”。</p>
+          <textarea id="ai-reply" rows="2" aria-label="Claude 的回答"
+                    placeholder="点“读取回答”会自动粘贴；也可以长按这里粘贴"></textarea>
+          <button id="ai-read-btn" class="btn" type="button">读取回答</button>
+          <p class="hint ai-key-tip">想在这里一步识别、不用来回复制？可以在“设置”里填 API 密钥（要另外充值）。
+            <button id="ai-setup-btn" class="link-btn" type="button">去设置</button></p>
         </div>
 
-        <!-- 填了密钥后显示这一块 -->
+        <!-- 填了密钥后显示这一块：直接识别 -->
         <div id="ai-panel" hidden>
           <!-- 也可以点手机键盘上的麦克风，用说的 -->
           <textarea id="ai-text" rows="2" maxlength="500" aria-label="用一句话描述这笔账"
@@ -71,12 +83,12 @@
           <!-- 真正选图片的控件藏起来，点“拍照/截图”时由 app.js 帮忙点它。
                iPhone 上会让你选：拍照、照片图库（截图在这里）、文件 -->
           <input id="ai-file" type="file" accept="image/*" hidden>
-
-          <!-- 识别中、识别结果、出错时的文字 -->
-          <p id="ai-status" class="ai-status" role="status"></p>
-          <!-- 一次识别出好几笔时，在这里列出来让你勾选 -->
-          <div id="ai-results" class="ai-results" hidden></div>
         </div>
+
+        <!-- 识别中、识别结果、出错时的文字（两种用法共用） -->
+        <p id="ai-status" class="ai-status" role="status"></p>
+        <!-- 一次识别出好几笔时，在这里列出来让你勾选 -->
+        <div id="ai-results" class="ai-results" hidden></div>
       </div>
 
       <!-- novalidate：关掉浏览器自带的表单检查，统一由 app.js 用中文提示 -->
@@ -218,10 +230,9 @@
 
       <form id="ai-key-form" class="card" novalidate>
         <h2 class="card-title">🤖 AI 智能录入</h2>
-        <p class="hint">填好密钥后，“记一笔”页最上面可以打一句话（比如“昨天超市买菜 23.5 欧”），或者拍小票、选付款截图、选一整页账单截图，由 Claude AI 帮你填好。AI 填的结果要你检查、点保存后才会记下。</p>
-        <p class="hint">怎么拿到密钥：电脑或手机打开 platform.claude.com → 注册登录 → 在 Billing 里充一点钱（比如 5 美元） → 在 API Keys 里点 Create Key → 复制那一长串 sk-ant- 开头的文字，粘贴到下面。建议在网站的 Limits 里给每月花费设一个上限。</p>
-        <p class="hint">费用：打一句话大约 1 欧分，识别一张图片大约 2–4 欧分，从你充的钱里扣。</p>
-        <p class="hint">隐私：只有你这次打的那句话或选的那张图片（加上分类名、账户名和今天的日期）会发给 Anthropic（Claude 的公司）识别，账本里的记录不会发送。不填密钥就完全不会用到 AI。</p>
+        <p class="hint">不填密钥也能用，而且免费：在“记一笔”页按 ①② 两步，借助手机上的 Claude App 识别。这时记账本自己不联网，只有你在 Claude App 里发的那句话或截图会给 Claude 看到。AI 填的结果都要你检查、点保存后才会记下。</p>
+        <p class="hint">（可选）填了 API 密钥后，可以在记账本里直接打字或选图片，一步识别，不用来回复制。但这要在 Anthropic 网站另外充值：打一句话大约 1 欧分，识别一张图片大约 2–4 欧分。这时只有你这次的那句话或图片（加上分类名、账户名和今天的日期）会发给 Anthropic（Claude 的公司），账本里的记录不会发送。</p>
+        <p class="hint">怎么拿到密钥：打开 platform.claude.com → 注册登录 → 在 Billing 里充值 → 在 API Keys 里点 Create Key → 复制那一长串 sk-ant- 开头的文字，粘贴到下面。建议在网站的 Limits 里给每月花费设一个上限。删除密钥就回到免费的用法。</p>
 
         <label class="field">
           <span class="field-label">AI 密钥</span>

@@ -199,7 +199,11 @@ const els = {
   addSummary: document.getElementById('add-summary'),
   // 记一笔页的 AI 卡片
   aiCard: document.getElementById('ai-card'),
-  aiSetup: document.getElementById('ai-setup'),
+  aiBridge: document.getElementById('ai-bridge'),
+  aiCopyBtn: document.getElementById('ai-copy-btn'),
+  aiPromptText: document.getElementById('ai-prompt-text'),
+  aiReply: document.getElementById('ai-reply'),
+  aiReadBtn: document.getElementById('ai-read-btn'),
   aiSetupBtn: document.getElementById('ai-setup-btn'),
   aiPanel: document.getElementById('ai-panel'),
   aiText: document.getElementById('ai-text'),
@@ -1376,14 +1380,20 @@ async function importData(file) {
 // ---------------------------------------------------------
 // 11. AI 智能录入
 // ---------------------------------------------------------
-// 用法：在“记一笔”页最上面打一句话，或者选一张小票 / 付款截图 / 账单截图，点“识别”。
-// 网页把这句话（或图片）发给 Anthropic 的 Claude，Claude 按我们规定的格式返回识别结果：
-//   - 只有一笔：直接填进下面的表格，用户检查后自己点“记一笔”
+// 有两种用法：
+//   A. 免费：借助手机上的 Claude App（没填密钥时用这个）
+//      ① 记账本生成一段“说明”（规则 + 分类 + 账户 + 今天日期 + 回答格式），复制到剪贴板
+//      ② 用户在 Claude App 里粘贴说明，接着打一句话或附上截图，发送
+//      ③ 用户复制 Claude 的回答，回到记账本点“读取回答”
+//      这种用法记账本自己完全不联网，也不需要密钥。
+//   B. 直接识别（填了 API 密钥时用这个，要在 Anthropic 网站另外充值）
+//      网页把这句话（或图片）直接发给 Claude 的接口，一步拿到结果。
+//      只有这次输入的那句话 / 那张图片，加上分类名、账户名和今天的日期会发给 Anthropic；账本里的记录不会发送。
+//
+// 两种用法拿到的结果一样，都交给 showAiResult 处理：
+//   - 只有一笔：填进下面的表格，用户检查后自己点“记一笔”
 //   - 有好几笔：列成清单，用户勾选后一起保存
 // AI 只负责“填”，不会自动保存，所以认错了也不会弄乱账本。
-//
-// 关于隐私：只有这次输入的那句话 / 那张图片，加上分类名、账户名和今天的日期会发给 Anthropic；
-// 账本里已有的记录不会发送。没填密钥时这一段代码完全不会联网。
 //
 // 关于密钥：Claude 接口要用“API 密钥”证明是谁在用、找谁收费。
 // 密钥由用户自己在“设置”里填，只存在这台手机的 localStorage 里，不写在代码里，也不放进备份文件。
@@ -1426,8 +1436,8 @@ function maskKey(key) {
 function renderAiCard() {
   const hasKey = Boolean(loadAiKey());
   els.aiCard.hidden = Boolean(editingId); // 修改记录时不显示
-  els.aiSetup.hidden = hasKey;            // 没密钥：显示“去设置”
-  els.aiPanel.hidden = !hasKey;           // 有密钥：显示输入框
+  els.aiBridge.hidden = hasKey;           // 没密钥：免费的 Claude App 中转
+  els.aiPanel.hidden = !hasKey;           // 有密钥：直接识别
 }
 
 // 设置页：显示密钥的状态
@@ -1506,7 +1516,7 @@ function buildAiSystemPrompt() {
     '2. type：花出去的钱是 expense；别人转给用户、用户收到的钱（收款、收到红包、退款）是 income。',
     '3. amount：正数，就是原来那种钱的金额，不要换算。绝对不要编造金额；看不清或没写金额的那笔不要返回。',
     '4. currency：说了“欧 / € / EUR”用 EUR；说了“元 / 块 / ¥ / 人民币 / RMB”或截图里是人民币用 CNY；都没说时用 EUR，并把 currency 写进 unsure。',
-    '5. date：格式 YYYY-MM-DD。用户消息开头会给出今天的日期，按它换算“今天、昨天、前天、上周五、12月3号”等；没说日期就用今天；截图上有日期就用截图上的。只写了月和日时，取不晚于今天的最近那一年。',
+    '5. date：格式 YYYY-MM-DD。会告诉你今天的日期，按它换算“今天、昨天、前天、上周五、12月3号”等；没说日期就用今天；截图上有日期就用截图上的。只写了月和日时，取不晚于今天的最近那一年。',
     '6. payment：按用户说的或截图上显示的；没有任何线索时，欧元用 SG银行卡、人民币用 微信支付，并把 payment 写进 unsure。',
     '7. category：选最贴切的；拿不准时选最可能的那个，并把 category 写进 unsure。',
     '8. note：用中文简短写是什么、在哪里（20 个字以内），比如“超市买菜”“和同学吃火锅”；没有可写的就用空字符串。',
@@ -1757,7 +1767,44 @@ function setAiImage(image) {
   if (!image) els.aiPreviewImg.removeAttribute('src');
 }
 
-// 点“识别”
+// 处理 AI 的识别结果 { records: [...], message }（直接识别、Claude App 中转都用它）。
+// 识别出至少一笔时返回 true
+function showAiResult(result) {
+  aiCandidates = [];
+  renderAiResults();
+  const rawRecords = result && Array.isArray(result.records) ? result.records : [];
+  const cleaned = rawRecords.map(cleanAiRecord).filter(Boolean);
+  const dropped = rawRecords.length - cleaned.length;
+  const droppedText = dropped > 0 ? `\n有 ${dropped} 笔的金额或日期不对，已跳过。` : '';
+
+  if (cleaned.length === 0) {
+    const reason = result && typeof result.message === 'string' && result.message ? result.message : '没有找到可以记账的内容';
+    setAiStatus(reason + droppedText, 'error');
+    return false;
+  }
+
+  if (cleaned.length === 1) {
+    // 只有一笔：填进下面的表格，让用户检查后自己点“记一笔”
+    const r = cleaned[0];
+    fillForm(r);
+    let message = '✓ 已填到下面的表格里，请检查后点“记一笔”。' + droppedText;
+    if (r.unsure.length > 0) message += `\n⚠️ AI 不太确定：${unsureText(r)}`;
+    if (looksDuplicate(r)) message += '\n⚠️ 这天已经记过一笔同样金额的，小心重复';
+    setAiStatus(message, 'ok');
+    els.form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else {
+    // 好几笔：列成清单让用户勾选。可能重复的默认不勾
+    aiCandidates = cleaned.map((r) => {
+      const duplicate = looksDuplicate(r);
+      return { ...r, key: makeId(), duplicate, checked: !duplicate };
+    });
+    setAiStatus(`识别出 ${cleaned.length} 笔，勾选要保存的，再点下面的“保存”。${droppedText}`, 'ok');
+    renderAiResults();
+  }
+  return true;
+}
+
+// 点“识别”（填了密钥时）
 async function handleAiSubmit() {
   const text = els.aiText.value.trim();
   if (!text && !aiImage) {
@@ -1770,43 +1817,118 @@ async function handleAiSubmit() {
   setAiStatus('识别中，一般要几秒钟…');
   try {
     const result = await callClaude(text, aiImage);
-    const rawRecords = Array.isArray(result.records) ? result.records : [];
-    const cleaned = rawRecords.map(cleanAiRecord).filter(Boolean);
-    const dropped = rawRecords.length - cleaned.length;
-    const droppedText = dropped > 0 ? `\n有 ${dropped} 笔的金额或日期不对，已跳过。` : '';
-
-    if (cleaned.length === 0) {
-      const reason = typeof result.message === 'string' && result.message ? result.message : '没有找到可以记账的内容';
-      setAiStatus(reason + droppedText, 'error');
-      return;
-    }
-
-    // 识别成功：清空输入框和图片，准备下一次
-    els.aiText.value = '';
-    setAiImage(null);
-
-    if (cleaned.length === 1) {
-      // 只有一笔：填进下面的表格，让用户检查后自己点“记一笔”
-      const r = cleaned[0];
-      fillForm(r);
-      let message = '✓ 已填到下面的表格里，请检查后点“记一笔”。' + droppedText;
-      if (r.unsure.length > 0) message += `\n⚠️ AI 不太确定：${unsureText(r)}`;
-      if (looksDuplicate(r)) message += '\n⚠️ 这天已经记过一笔同样金额的，小心重复';
-      setAiStatus(message, 'ok');
-      els.form.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } else {
-      // 好几笔：列成清单让用户勾选。可能重复的默认不勾
-      aiCandidates = cleaned.map((r) => {
-        const duplicate = looksDuplicate(r);
-        return { ...r, key: makeId(), duplicate, checked: !duplicate };
-      });
-      setAiStatus(`识别出 ${cleaned.length} 笔，勾选要保存的，再点下面的“保存”。${droppedText}`, 'ok');
-      renderAiResults();
+    if (showAiResult(result)) {
+      // 识别成功：清空输入框和图片，准备下一次
+      els.aiText.value = '';
+      setAiImage(null);
     }
   } catch (err) {
     setAiStatus(err.message, 'error');
   } finally {
     setAiBusy(false);
+  }
+}
+
+// ---- 免费用法：Claude App 中转 ----
+
+// 说明的第一行。读取回答时如果看到它，说明用户粘贴的还是说明本身，不是 Claude 的回答
+const BRIDGE_MARK = '【记账本 · 请帮我识别收支】';
+
+// 生成复制给 Claude App 的说明：规则和直接识别时一样，再加上回答格式和今天的日期
+function buildBridgePrompt() {
+  const today = todayString();
+  const weekday = WEEKDAYS[parseDate(today).getDay()];
+  const example = {
+    records: [{ type: 'expense', amount: 23.5, currency: 'EUR', date: today, category: CATEGORIES[0], payment: BANK_CARD, note: '超市买菜', unsure: [] }],
+    message: '识别出 1 笔',
+  };
+  return [
+    BRIDGE_MARK,
+    buildAiSystemPrompt(),
+    '',
+    '回答格式：只回复一个 JSON 代码块，不要写别的话。格式和这个例子一样：',
+    '```json',
+    JSON.stringify(example),
+    '```',
+    '- type：expense（支出）或 income（收入）',
+    '- amount：数字，不带货币符号',
+    '- currency：EUR 或 CNY',
+    '- date：YYYY-MM-DD',
+    '- category、payment：只能用上面列出的名字，一字不差',
+    `- unsure：从 ${AI_UNSURE_FIELDS.join('、')} 里选，没有就是 []`,
+    '',
+    `今天是 ${today}（${weekday}）。如果过了几天还在这个对话里接着发，以那天的实际日期为准。`,
+    '之后我在这个对话里每次发新的内容，都按上面的规则和格式回答。',
+    '我要记的是（写在下面，或者在我附上的图片里）：',
+    '',
+  ].join('\n');
+}
+
+// 点“复制给 Claude 的说明”
+async function handleAiCopyPrompt() {
+  const text = buildBridgePrompt();
+  try {
+    await navigator.clipboard.writeText(text);
+    els.aiPromptText.hidden = true;
+    showToast('已复制，去 Claude App 粘贴');
+  } catch (err) {
+    // 有的浏览器不让网页直接复制：把说明显示出来，让用户自己复制
+    els.aiPromptText.value = text;
+    els.aiPromptText.hidden = false;
+    els.aiPromptText.focus();
+    els.aiPromptText.select();
+    showToast('请长按框里的文字 → 全选 → 拷贝');
+  }
+}
+
+// 从 Claude 的回答里找出 JSON 结果。回答里可能还有别的话，所以：
+// 先找 ```json 代码块（从后往前试），找不到就取第一个 { 到最后一个 } 之间的内容
+function parseAiReply(text) {
+  if (text.includes(BRIDGE_MARK)) {
+    throw new Error('这是刚才复制的说明，不是 Claude 的回答。请在 Claude App 里点它回答下面的“复制”，再回来读取。');
+  }
+  const blocks = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1]);
+  const candidates = blocks.reverse();
+  const start = text.search(/[[{]/);
+  const end = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+  if (start !== -1 && end > start) candidates.push(text.slice(start, end + 1));
+
+  for (const candidate of candidates) {
+    let value;
+    try {
+      value = JSON.parse(candidate.trim());
+    } catch (err) {
+      continue; // 这一段不是 JSON，试下一段
+    }
+    if (Array.isArray(value)) return { records: value, message: '' }; // 只回了一个列表也接受
+    if (value && Array.isArray(value.records)) return value;
+  }
+  throw new Error('没找到 Claude 的识别结果。请把 Claude 的整段回答复制过来；如果它没按格式回答，可以跟它说“请按说明只回复 JSON”。');
+}
+
+// 点“读取回答”
+async function handleAiReadReply() {
+  let text = els.aiReply.value.trim();
+  // 框里是空的：试着直接读剪贴板（iPhone 会弹出一个“粘贴”小按钮，点一下就行）
+  if (!text && navigator.clipboard && navigator.clipboard.readText) {
+    try {
+      text = (await navigator.clipboard.readText()).trim();
+    } catch (err) {
+      // 不让读也没关系，下面提示用户自己粘贴
+    }
+  }
+  if (!text) {
+    setAiStatus('先在 Claude App 里复制它的回答，再点“读取回答”；也可以长按上面的框，选“粘贴”。', 'error');
+    return;
+  }
+  try {
+    if (showAiResult(parseAiReply(text))) els.aiReply.value = '';
+  } catch (err) {
+    // 框里粘贴的是说明本身：清掉，免得下次点“读取回答”还读到它
+    if (text.includes(BRIDGE_MARK)) els.aiReply.value = '';
+    aiCandidates = [];
+    renderAiResults();
+    setAiStatus(err.message, 'error');
   }
 }
 
@@ -2040,6 +2162,8 @@ function init() {
 
   // AI 智能录入
   els.aiSetupBtn.addEventListener('click', () => showPage('settings'));
+  els.aiCopyBtn.addEventListener('click', handleAiCopyPrompt);
+  els.aiReadBtn.addEventListener('click', handleAiReadReply);
   els.aiPhotoBtn.addEventListener('click', () => els.aiFile.click());
   els.aiFile.addEventListener('change', handleAiFile);
   els.aiRemoveImage.addEventListener('click', () => setAiImage(null));

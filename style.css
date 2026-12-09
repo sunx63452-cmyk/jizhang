@@ -1019,3 +1019,34 @@ textarea {
 .ai-results .btn:first-of-type {
   margin-top: 14px;
 }
+
+/* 免费用法（Claude App 中转）的 ①② 两步 */
+.ai-step {
+  margin: 16px 0 8px;
+  font-size: 15px;
+}
+
+.ai-step b {
+  color: var(--accent-ink);
+}
+
+/* 手机不让网页直接复制时显示的说明全文 */
+.ai-prompt-text {
+  margin-top: 10px;
+}
+
+/* “去设置”那一行小字 */
+.ai-key-tip {
+  margin: 14px 0 0;
+  font-size: 13px;
+}
+
+/* 长得像链接的按钮 */
+.link-btn {
+  padding: 4px 2px;
+  border: none;
+  background: none;
+  font-size: inherit;
+  color: var(--accent-ink);
+  text-decoration: underline;
+}

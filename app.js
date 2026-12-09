@@ -1,0 +1,917 @@
+// =========================================================
+// app.js —— 记账本的全部功能
+// 读写数据、切换页面、记账、显示明细和统计、导入导出备份，都在这里
+// =========================================================
+
+// 'use strict' 打开“严格模式”：一些容易写错的写法会直接报错，方便发现问题
+'use strict';
+
+// ---------------------------------------------------------
+// 1. 常量：固定不变的设置
+// ---------------------------------------------------------
+
+// 数据在 localStorage 里存放时用的名字（钥匙）。
+// 加上 jizhang 前缀，是因为同一个网站（比如 xxx.github.io）下的所有网页共用一个 localStorage，避免和别的项目撞名
+const STORAGE_KEY = 'jizhang-data';
+
+// 分类列表。想增加分类就在这里加一项，页面上的按钮和统计会自动跟着变
+const CATEGORIES = ['餐饮', '交通', '日用品', '娱乐', '房租/固定支出', '其他'];
+
+// 每个分类对应的小图标（只是为了好看，不影响数据）
+const CATEGORY_ICONS = {
+  '餐饮': '🍜',
+  '交通': '🚇',
+  '日用品': '🧴',
+  '娱乐': '🎬',
+  '房租/固定支出': '🏠',
+  '其他': '📦',
+};
+
+// 付款方式列表
+const PAYMENTS = ['法国银行卡', '信用卡', '微信'];
+
+// 需要算“全年预算”的那张卡
+const BANK_CARD = '法国银行卡';
+
+// 每个页面的标题
+const PAGE_TITLES = {
+  add: '记一笔',
+  list: '明细',
+  stats: '统计',
+  settings: '设置',
+};
+
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+// 把数字显示成欧元金额，比如 1234.5 → “€1,234.50”
+const euroFormatter = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'EUR' });
+
+// ---------------------------------------------------------
+// 2. 页面元素：先把后面要反复用的元素找出来存好
+// ---------------------------------------------------------
+const els = {
+  pageTitle: document.getElementById('page-title'),
+  // 记一笔
+  form: document.getElementById('record-form'),
+  amount: document.getElementById('amount'),
+  date: document.getElementById('date'),
+  note: document.getElementById('note'),
+  categoryOptions: document.getElementById('category-options'),
+  paymentOptions: document.getElementById('payment-options'),
+  formError: document.getElementById('form-error'),
+  submitBtn: document.getElementById('submit-btn'),
+  cancelBtn: document.getElementById('cancel-btn'),
+  addSummary: document.getElementById('add-summary'),
+  // 明细
+  listContainer: document.getElementById('list-container'),
+  // 统计
+  statsTotalLabel: document.getElementById('stats-total-label'),
+  statsTotal: document.getElementById('stats-total'),
+  statsCount: document.getElementById('stats-count'),
+  byCategory: document.getElementById('by-category'),
+  byPayment: document.getElementById('by-payment'),
+  bankTitle: document.getElementById('bank-title'),
+  bankBody: document.getElementById('bank-body'),
+  // 设置
+  settingsForm: document.getElementById('settings-form'),
+  bankYear: document.getElementById('bank-year'),
+  bankInitial: document.getElementById('bank-initial'),
+  settingsError: document.getElementById('settings-error'),
+  recordCount: document.getElementById('record-count'),
+  exportBtn: document.getElementById('export-btn'),
+  shareBtn: document.getElementById('share-btn'),
+  importBtn: document.getElementById('import-btn'),
+  importFile: document.getElementById('import-file'),
+  // 其他
+  toast: document.getElementById('toast'),
+};
+
+// ---------------------------------------------------------
+// 3. 工具函数：各处都会用到的小功能
+// ---------------------------------------------------------
+
+// 数字补零：5 → "05"
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+// 把日期对象变成 "2026-12-09" 这样的文字。
+// 注意用的是手机本地时间（getFullYear 等），不是世界标准时间，
+// 否则在法国半夜 0 点到 1 点之间记账，日期会变成前一天
+function dateToString(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+// 今天的日期文字，比如 "2026-12-09"
+function todayString() {
+  return dateToString(new Date());
+}
+
+// 从日期文字里取出月份："2026-12-09" → "2026-12"
+function monthKey(dateStr) {
+  return dateStr.slice(0, 7);
+}
+
+// 月份加减：shiftMonth("2026-12", 1) → "2027-01"
+function shiftMonth(key, delta) {
+  const [y, m] = key.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1); // JavaScript 会自动处理跨年
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+}
+
+// 月份显示成中文："2026-12" → "2026年12月"
+function monthLabel(key) {
+  const [y, m] = key.split('-').map(Number);
+  return `${y}年${m}月`;
+}
+
+// 日期显示成中文："2026-12-09" → "12月9日 周三（今天）"
+function formatDayLabel(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const weekday = WEEKDAYS[new Date(y, m - 1, d).getDay()];
+  let label = `${m}月${d}日 ${weekday}`;
+
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (dateStr === todayString()) label += '（今天）';
+  else if (dateStr === dateToString(yesterday)) label += '（昨天）';
+  return label;
+}
+
+// 显示欧元金额
+function formatEuro(amount) {
+  return euroFormatter.format(amount);
+}
+
+// 欧元换成“分”（整数）。
+// 电脑算小数会有误差（比如 0.1 + 0.2 = 0.30000000000000004），
+// 所以加总时先换成整数的“分”来加，最后再除以 100
+function toCents(euro) {
+  return Math.round(euro * 100);
+}
+
+// 把一组记录的金额加起来，结果是欧元
+function sumAmount(records) {
+  let cents = 0;
+  records.forEach((r) => {
+    cents += toCents(r.amount);
+  });
+  return cents / 100;
+}
+
+// 把用户输入的文字变成金额数字。
+// 支持 "12.5"、"12,50"（法式逗号）、"1 200"（带空格）。
+// allowZero 为 true 时允许 0（设置初始金额时用）。
+// 输入不对时返回 null
+function parseMoney(text, allowZero = false) {
+  const cleaned = String(text).trim().replace(/\s/g, '').replace(',', '.');
+  // 正则表达式：一串数字，后面可以有小数点加 1~2 位小数
+  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  if (n === 0 && !allowZero) return null;
+  return n;
+}
+
+// 生成一个不重复的编号，用来区分每一笔记录（时间 + 随机数）
+function makeId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+// 创建一个页面元素的小帮手：el('div', 'card', '你好') → <div class="card">你好</div>
+// 文字一律用 textContent 放进去，而不是 innerHTML：
+// 这样就算备注或导入的文件里写了网页代码，也只会被当成普通文字显示，不会被执行
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+// 屏幕下方弹出一个小提示，2 秒后自动消失
+let toastTimer = null;
+function showToast(message) {
+  els.toast.textContent = message;
+  els.toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.toast.classList.remove('show'), 2000);
+}
+
+// ---------------------------------------------------------
+// 4. 数据：读取、检查、保存
+// ---------------------------------------------------------
+// 全部数据长这样（导出的备份文件也是这个样子）：
+// {
+//   version: 1,
+//   records: [ { id, amount, date, category, payment, note, createdAt }, ... ],
+//   settings: { bankYear: 2026, bankInitial: 12000 }
+// }
+
+// 一份空白数据
+function createEmptyData() {
+  return {
+    version: 1,
+    records: [],
+    settings: { bankYear: new Date().getFullYear(), bankInitial: 0 },
+  };
+}
+
+// 检查一笔记录是否完整、正确，并整理成标准格式。
+// 有问题就“抛出错误”（throw），错误信息会显示给用户看
+function normalizeRecord(r, index, usedIds) {
+  const where = `第 ${index + 1} 条记录`;
+  if (!r || typeof r !== 'object') throw new Error(`${where}格式不对`);
+
+  const amount = Number(r.amount);
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error(`${where}的金额不对`);
+  if (typeof r.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(r.date)) {
+    throw new Error(`${where}的日期不对`);
+  }
+  if (!CATEGORIES.includes(r.category)) throw new Error(`${where}的分类“${r.category}”不认识`);
+  if (!PAYMENTS.includes(r.payment)) throw new Error(`${where}的付款方式“${r.payment}”不认识`);
+
+  // 编号缺失或重复时，重新发一个新编号
+  let id = typeof r.id === 'string' && r.id ? r.id : makeId();
+  if (usedIds.has(id)) id = makeId();
+  usedIds.add(id);
+
+  return {
+    id,
+    amount: toCents(amount) / 100, // 只保留两位小数
+    date: r.date,
+    category: r.category,
+    payment: r.payment,
+    note: typeof r.note === 'string' ? r.note.slice(0, 100) : '',
+    createdAt: Number.isFinite(r.createdAt) ? r.createdAt : Date.now(),
+  };
+}
+
+// 检查整份数据（读取本地数据和导入备份时都会用）
+function normalizeData(obj) {
+  if (!obj || typeof obj !== 'object' || !Array.isArray(obj.records)) {
+    throw new Error('文件格式不对：里面没有记账记录（records）');
+  }
+  const usedIds = new Set();
+  const records = obj.records.map((r, i) => normalizeRecord(r, i, usedIds));
+
+  const s = obj.settings || {};
+  const settings = {
+    bankYear: Number.isInteger(s.bankYear) ? s.bankYear : new Date().getFullYear(),
+    bankInitial: Number.isFinite(s.bankInitial) && s.bankInitial >= 0 ? s.bankInitial : 0,
+  };
+  return { version: 1, records, settings };
+}
+
+// 从 localStorage 读取数据。第一次打开时没有数据，就返回空白数据
+function loadData() {
+  let text = null;
+  try {
+    text = localStorage.getItem(STORAGE_KEY);
+    if (!text) return createEmptyData();
+    return normalizeData(JSON.parse(text)); // JSON.parse：把文字变回 JavaScript 对象
+  } catch (err) {
+    console.error('读取数据失败', err);
+    // 数据坏了：先把原来的内容另存一份，免得接下来保存时被覆盖、彻底找不回
+    if (text) {
+      try {
+        localStorage.setItem(STORAGE_KEY + '-broken', text);
+      } catch (e) {
+        // 连另存都失败就算了
+      }
+    }
+    alert('读取保存的数据时出错了，已从空白开始。如果有备份文件，可以去“设置”里导入。');
+    return createEmptyData();
+  }
+}
+
+// 把数据存进 localStorage（JSON.stringify：把对象变成文字，因为 localStorage 只能存文字）
+function saveData() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    return true;
+  } catch (err) {
+    console.error('保存失败', err);
+    alert('保存失败：浏览器不允许存储数据（可能开了无痕模式，或者存储空间满了）。');
+    return false;
+  }
+}
+
+// ---------------------------------------------------------
+// 5. 程序运行时的“状态”
+// ---------------------------------------------------------
+let data = loadData();                         // 全部数据
+let currentMonth = monthKey(todayString());    // 明细和统计页正在看的月份，比如 "2026-12"
+let editingId = null;                          // 正在修改的记录编号；null 表示在新增
+
+// ---------------------------------------------------------
+// 6. 页面切换
+// ---------------------------------------------------------
+function showPage(name) {
+  // 给目标页面加上 active（显示），其他页面去掉 active（隐藏）
+  document.querySelectorAll('.page').forEach((page) => {
+    page.classList.toggle('active', page.id === 'page-' + name);
+  });
+  // 底部导航栏同样高亮当前这一项
+  document.querySelectorAll('.tab').forEach((tab) => {
+    const isCurrent = tab.dataset.page === name;
+    tab.classList.toggle('active', isCurrent);
+    if (isCurrent) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  });
+  els.pageTitle.textContent = name === 'add' && editingId ? '修改记录' : PAGE_TITLES[name];
+  window.scrollTo(0, 0); // 回到页面顶部
+}
+
+// 数据有变化时，把所有页面都重新画一遍（数据量不大，这样最简单、也不会漏）
+function renderAll() {
+  renderAddSummary();
+  renderList();
+  renderStats();
+  renderSettings();
+}
+
+// ---------------------------------------------------------
+// 7. 记一笔
+// ---------------------------------------------------------
+
+// 根据列表生成一组单选按钮（分类、付款方式都用它）
+function renderOptions(container, name, options) {
+  container.innerHTML = '';
+  options.forEach((option) => {
+    const label = el('label', 'chip');
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = name;
+    input.value = option;
+    const icon = CATEGORY_ICONS[option];
+    const span = el('span', '', icon ? `${icon} ${option}` : option);
+    label.append(input, span);
+    container.append(label);
+  });
+}
+
+// 读出某组单选按钮选中的值，没选就返回空文字
+function getRadio(name) {
+  const checked = els.form.querySelector(`input[name="${name}"]:checked`);
+  return checked ? checked.value : '';
+}
+
+// 设置某组单选按钮选中哪一个；value 为空文字时全部取消
+function setRadio(name, value) {
+  els.form.querySelectorAll(`input[name="${name}"]`).forEach((input) => {
+    input.checked = input.value === value;
+  });
+}
+
+// 把表单恢复成“新增”的初始样子。
+// 付款方式不清空：连续记几笔时通常用的是同一种付款方式
+function resetForm() {
+  editingId = null;
+  els.amount.value = '';
+  els.date.value = todayString();
+  els.note.value = '';
+  setRadio('category', '');
+  if (!getRadio('payment')) setRadio('payment', BANK_CARD);
+  els.formError.textContent = '';
+  els.submitBtn.textContent = '记一笔';
+  els.cancelBtn.hidden = true;
+  if (document.getElementById('page-add').classList.contains('active')) {
+    els.pageTitle.textContent = PAGE_TITLES.add;
+  }
+}
+
+// 点“记一笔 / 保存修改”时运行
+function handleSubmit(event) {
+  event.preventDefault(); // 阻止表单默认的“提交后刷新页面”
+
+  const amount = parseMoney(els.amount.value);
+  const date = els.date.value;
+  const category = getRadio('category');
+  const payment = getRadio('payment');
+  const note = els.note.value.trim();
+
+  // 逐项检查，有问题就显示红字提示并停下（return）
+  if (amount === null) {
+    els.formError.textContent = '请输入正确的金额，比如 12.50 或 12,50';
+    els.amount.focus();
+    return;
+  }
+  if (!date) {
+    els.formError.textContent = '请选择日期';
+    return;
+  }
+  if (!category) {
+    els.formError.textContent = '请选择分类';
+    return;
+  }
+  if (!payment) {
+    els.formError.textContent = '请选择付款方式';
+    return;
+  }
+
+  if (editingId) {
+    // 修改：找到原来那笔记录，把新内容填进去
+    const record = data.records.find((r) => r.id === editingId);
+    if (record) {
+      Object.assign(record, { amount, date, category, payment, note });
+    }
+    if (!saveData()) return;
+    currentMonth = monthKey(date); // 明细页跳到这笔记录所在的月份
+    resetForm();
+    renderAll();
+    showPage('list');
+    showToast('已保存修改');
+  } else {
+    // 新增：在记录列表最后加一笔
+    data.records.push({
+      id: makeId(),
+      amount,
+      date,
+      category,
+      payment,
+      note,
+      createdAt: Date.now(),
+    });
+    if (!saveData()) {
+      data.records.pop(); // 没存进去就撤销，保持和手机里存的一致
+      return;
+    }
+    resetForm();
+    renderAll();
+    showToast(`已记下 ${formatEuro(amount)}`);
+  }
+}
+
+// 开始修改某一笔记录：把它的内容填进表单，然后切到“记一笔”页
+function startEdit(id) {
+  const record = data.records.find((r) => r.id === id);
+  if (!record) return;
+  editingId = id;
+  els.amount.value = String(record.amount);
+  els.date.value = record.date;
+  setRadio('category', record.category);
+  setRadio('payment', record.payment);
+  els.note.value = record.note;
+  els.formError.textContent = '';
+  els.submitBtn.textContent = '保存修改';
+  els.cancelBtn.hidden = false;
+  showPage('add');
+}
+
+// “记一笔”页下方的小结：今天和本月一共花了多少
+function renderAddSummary() {
+  const today = todayString();
+  const thisMonth = monthKey(today);
+  const todayTotal = sumAmount(data.records.filter((r) => r.date === today));
+  const monthTotal = sumAmount(data.records.filter((r) => monthKey(r.date) === thisMonth));
+  els.addSummary.textContent = `今天已花 ${formatEuro(todayTotal)} · 本月已花 ${formatEuro(monthTotal)}`;
+}
+
+// ---------------------------------------------------------
+// 8. 明细列表
+// ---------------------------------------------------------
+
+// 取出某个月的全部记录
+function recordsOfMonth(month) {
+  return data.records.filter((r) => monthKey(r.date) === month);
+}
+
+// 更新两个页面顶部的月份文字
+function updateMonthLabels() {
+  document.querySelectorAll('.month-label').forEach((label) => {
+    label.textContent = monthLabel(currentMonth);
+  });
+}
+
+function renderList() {
+  updateMonthLabels();
+  const box = els.listContainer;
+  box.innerHTML = ''; // 先清空，再重新画
+
+  // 排序：日期新的在前；同一天里后记的在前
+  const records = recordsOfMonth(currentMonth).sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    return b.createdAt - a.createdAt;
+  });
+
+  if (records.length === 0) {
+    box.append(el('div', 'empty', '这个月还没有记录'));
+    return;
+  }
+
+  // 按日期分组：{ "2026-12-09": [记录, 记录], "2026-12-08": [...] }
+  // Map 会记住放进去的顺序，所以分组后仍然是日期新的在前
+  const groups = new Map();
+  records.forEach((r) => {
+    if (!groups.has(r.date)) groups.set(r.date, []);
+    groups.get(r.date).push(r);
+  });
+
+  groups.forEach((dayRecords, date) => {
+    const group = el('div', 'day-group');
+    const head = el('div', 'day-head');
+    head.append(
+      el('span', '', formatDayLabel(date)),
+      el('span', '', `支出 ${formatEuro(sumAmount(dayRecords))}`)
+    );
+    group.append(head);
+    dayRecords.forEach((r) => group.append(renderRecordItem(r)));
+    box.append(group);
+  });
+}
+
+// 画出一条记录：左边图标，中间分类和付款方式/备注，右边金额，最右边“删除”
+function renderRecordItem(r) {
+  const row = el('div', 'record');
+
+  // data-action 和 data-id 是给点击事件看的：点了要做什么、对哪一笔记录
+  const main = el('button', 'record-main');
+  main.type = 'button';
+  main.dataset.action = 'edit';
+  main.dataset.id = r.id;
+  main.setAttribute('aria-label', `修改：${r.category} ${formatEuro(r.amount)}`);
+
+  const text = el('span', 'record-text');
+  const sub = r.note ? `${r.payment} · ${r.note}` : r.payment;
+  text.append(el('span', 'record-title', r.category), el('span', 'record-sub', sub));
+
+  main.append(
+    el('span', 'record-icon', CATEGORY_ICONS[r.category] || '📦'),
+    text,
+    el('span', 'record-amount', formatEuro(r.amount))
+  );
+
+  const del = el('button', 'record-delete', '删除');
+  del.type = 'button';
+  del.dataset.action = 'delete';
+  del.dataset.id = r.id;
+
+  row.append(main, del);
+  return row;
+}
+
+// 删除一笔记录（先弹窗确认）
+function deleteRecord(id) {
+  const record = data.records.find((r) => r.id === id);
+  if (!record) return;
+  const ok = confirm(`确定删除这笔记录吗？\n${record.date}  ${record.category}  ${formatEuro(record.amount)}`);
+  if (!ok) return;
+
+  const before = data.records;
+  data.records = data.records.filter((r) => r.id !== id);
+  if (!saveData()) {
+    data.records = before; // 没存进去就恢复
+    return;
+  }
+  if (editingId === id) resetForm(); // 正在修改的那笔被删了，表单也要复原
+  renderAll();
+  showToast('已删除');
+}
+
+// ---------------------------------------------------------
+// 9. 统计
+// ---------------------------------------------------------
+
+// 按某个字段分组加总。
+// sumBy(记录, 'category') → { '餐饮': 120.5, '交通': 30 }
+function sumBy(records, field) {
+  const cents = {};
+  records.forEach((r) => {
+    const key = r[field];
+    cents[key] = (cents[key] || 0) + toCents(r.amount);
+  });
+  const result = {};
+  Object.keys(cents).forEach((key) => {
+    result[key] = cents[key] / 100;
+  });
+  return result;
+}
+
+function renderStats() {
+  updateMonthLabels();
+  const records = recordsOfMonth(currentMonth);
+  const total = sumAmount(records);
+  const isThisMonth = currentMonth === monthKey(todayString());
+
+  els.statsTotalLabel.textContent = isThisMonth ? '本月总支出' : `${monthLabel(currentMonth)}总支出`;
+  els.statsTotal.textContent = formatEuro(total);
+  els.statsCount.textContent = `共 ${records.length} 笔`;
+
+  renderBreakdown(els.byCategory, CATEGORIES, sumBy(records, 'category'), total);
+  renderBreakdown(els.byPayment, PAYMENTS, sumBy(records, 'payment'), total);
+  renderBankCard();
+}
+
+// 画出“按分类 / 按付款方式”的汇总：每一行有名称、占比、金额和一根横条
+function renderBreakdown(container, names, sums, total) {
+  container.innerHTML = '';
+
+  // 只显示花过钱的项目，按金额从大到小排
+  const items = names
+    .filter((name) => sums[name] > 0)
+    .sort((a, b) => sums[b] - sums[a]);
+
+  if (items.length === 0) {
+    container.append(el('p', 'hint', '这个月还没有支出'));
+    return;
+  }
+
+  items.forEach((name) => {
+    const amount = sums[name];
+    const share = total > 0 ? amount / total : 0; // 占总支出的比例（0 ~ 1）
+    // 比例太小、四舍五入会变成 0% 时，显示成 “<1%”，免得看起来像没花钱
+    const percent = share < 0.005 ? '<1' : Math.round(share * 100);
+
+    const row = el('div', 'bd-row');
+    const head = el('div', 'bd-head');
+    const nameBox = el('span', 'bd-name');
+    const icon = CATEGORY_ICONS[name];
+    nameBox.append(icon ? `${icon} ${name}` : name, el('span', 'bd-pct', `${percent}%`));
+    head.append(nameBox, el('span', 'bd-amount', formatEuro(amount)));
+
+    // 横条的长度 = 占比，比如 35% 就是 35% 宽
+    const bar = el('div', 'bd-bar');
+    const fill = el('div', 'bd-bar-fill');
+    fill.style.width = `${share * 100}%`;
+    bar.append(fill);
+
+    row.append(head, bar);
+    container.append(row);
+  });
+}
+
+// 计算法国银行卡全年预算的各项数字
+function calcBank() {
+  const { bankYear, bankInitial } = data.settings;
+
+  // 这一年里所有用法国银行卡付的支出
+  const yearRecords = data.records.filter(
+    (r) => r.payment === BANK_CARD && r.date.startsWith(`${bankYear}-`)
+  );
+  const used = sumAmount(yearRecords);
+  const remaining = (toCents(bankInitial) - toCents(used)) / 100;
+
+  // 这一年还剩几个月（包括当前这个月）
+  const now = new Date();
+  const thisYear = now.getFullYear();
+  let monthsLeft;
+  if (bankYear > thisYear) monthsLeft = 12;          // 还没到的年份：整整 12 个月
+  else if (bankYear < thisYear) monthsLeft = 0;      // 已经过去的年份：0 个月
+  else monthsLeft = 12 - now.getMonth();             // 今年：getMonth() 一月是 0，所以 12 月时剩 1 个月
+
+  // 平均每月还能花多少（没有剩余月份时不算）
+  const perMonth = monthsLeft > 0 ? Math.floor((remaining / monthsLeft) * 100) / 100 : null;
+
+  return { bankYear, bankInitial, used, remaining, monthsLeft, perMonth };
+}
+
+// 画出法国银行卡卡片
+function renderBankCard() {
+  const bank = calcBank();
+  const box = els.bankBody;
+  box.innerHTML = '';
+  els.bankTitle.textContent = `💳 法国银行卡 · ${bank.bankYear} 年`;
+
+  // 还没填初始金额：只显示已用，并提示去设置
+  if (bank.bankInitial <= 0) {
+    box.append(el('p', 'hint', `${bank.bankYear} 年已用 ${formatEuro(bank.used)}。`));
+    box.append(el('p', 'hint', '还没有填写初始金额，填好后就能看到还剩多少、每月还能花多少。'));
+    const goBtn = el('button', 'btn btn-secondary', '去设置');
+    goBtn.type = 'button';
+    goBtn.addEventListener('click', () => showPage('settings'));
+    box.append(goBtn);
+    return;
+  }
+
+  // 2×2 的数字格子
+  const grid = el('div', 'bank-grid');
+  grid.append(
+    statTile('初始金额', formatEuro(bank.bankInitial)),
+    statTile('已用', formatEuro(bank.used)),
+    statTile('还剩', formatEuro(bank.remaining), true, bank.remaining < 0)
+  );
+  if (bank.remaining < 0) {
+    grid.append(statTile('平均每月还能花', '已超支', true, true));
+  } else if (bank.monthsLeft > 0) {
+    grid.append(statTile('平均每月还能花', formatEuro(bank.perMonth), true));
+  } else {
+    grid.append(statTile('平均每月还能花', '这一年已结束', true));
+  }
+  box.append(grid);
+
+  // 进度条：已用掉百分之多少
+  const usedShare = bank.used / bank.bankInitial;
+  const meter = el('div', 'meter');
+  const fill = el('div', 'meter-fill');
+  fill.style.width = `${Math.min(usedShare, 1) * 100}%`; // 最多画满 100%
+  if (usedShare > 1) fill.classList.add('over');
+  meter.append(fill);
+  box.append(meter);
+
+  let meterText = `已用 ${Math.round(usedShare * 100)}%`;
+  if (bank.monthsLeft > 0) meterText += ` · 这一年还剩 ${bank.monthsLeft} 个月（含本月）`;
+  box.append(el('p', 'meter-text', meterText));
+
+  // 超支时用图标 + 文字提醒（不只靠红色）
+  if (bank.remaining < 0) {
+    box.append(el('p', 'warning-text', `⚠️ 已超出预算 ${formatEuro(-bank.remaining)}`));
+  }
+}
+
+// 一个数字格子：上面小字标题，下面大数字
+function statTile(label, value, big = false, negative = false) {
+  const tile = el('div', 'stat');
+  const valueEl = el('div', 'stat-value', value);
+  if (big) valueEl.classList.add('big');
+  if (negative) valueEl.classList.add('negative');
+  tile.append(el('div', 'stat-label', label), valueEl);
+  return tile;
+}
+
+// ---------------------------------------------------------
+// 10. 设置、导出、导入
+// ---------------------------------------------------------
+
+// 把当前设置填进设置页的输入框
+function renderSettings() {
+  els.bankYear.value = data.settings.bankYear;
+  els.bankInitial.value = data.settings.bankInitial > 0 ? String(data.settings.bankInitial) : '';
+  els.settingsError.textContent = '';
+  els.recordCount.textContent = `目前一共有 ${data.records.length} 笔记录。`;
+}
+
+// 点“保存设置”时运行
+function handleSettingsSubmit(event) {
+  event.preventDefault();
+  const year = Number(els.bankYear.value);
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+    els.settingsError.textContent = '请填写正确的年份，比如 2026';
+    return;
+  }
+  // 初始金额可以不填（当作 0）
+  const initialText = els.bankInitial.value.trim();
+  const initial = initialText === '' ? 0 : parseMoney(initialText, true);
+  if (initial === null) {
+    els.settingsError.textContent = '请填写正确的金额，比如 12000 或 12000,50';
+    return;
+  }
+
+  const before = { ...data.settings }; // 先记下旧设置，保存失败时恢复
+  data.settings.bankYear = year;
+  data.settings.bankInitial = initial;
+  if (!saveData()) {
+    data.settings = before;
+    return;
+  }
+  renderAll();
+  showToast('设置已保存');
+}
+
+// 生成备份文件（一个 JSON 文件对象）
+function makeBackupFile() {
+  const json = JSON.stringify(data, null, 2); // null, 2：排版成带缩进的样子，人也能看懂
+  const fileName = `jizhang-backup-${todayString()}.json`;
+  return new File([json], fileName, { type: 'application/json' });
+}
+
+// 下载备份文件：临时做一个下载链接，替用户点一下，再把链接删掉
+function exportData() {
+  const file = makeBackupFile();
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000); // 稍后释放这个临时链接
+  showToast('备份文件已生成');
+}
+
+// 用手机的“分享”菜单发送备份文件（可以发微信、发邮件、存到“文件”App）
+async function shareData() {
+  const file = makeBackupFile();
+  try {
+    await navigator.share({ files: [file], title: '记账本备份' });
+  } catch (err) {
+    // 用户自己点了取消（AbortError）就什么都不做；其他错误改用下载
+    if (err.name !== 'AbortError') exportData();
+  }
+}
+
+// 判断这个浏览器能不能用“分享文件”
+function canShareFiles() {
+  try {
+    const testFile = new File(['{}'], 'test.json', { type: 'application/json' });
+    return Boolean(navigator.canShare && navigator.canShare({ files: [testFile] }));
+  } catch (err) {
+    return false;
+  }
+}
+
+// 从备份文件导入：读文件 → 检查格式 → 确认 → 替换现有数据
+// async / await：读文件需要一点时间，await 表示“等它读完再往下走”
+async function importData(file) {
+  let imported;
+  try {
+    const text = await file.text();
+    imported = normalizeData(JSON.parse(text));
+  } catch (err) {
+    // SyntaxError 表示文件内容根本不是 JSON
+    const reason = err instanceof SyntaxError ? '这不是有效的备份文件（JSON 格式不对）' : err.message;
+    alert(`导入失败：${reason}`);
+    return;
+  }
+
+  const ok = confirm(
+    `备份文件里有 ${imported.records.length} 笔记录。\n\n` +
+      `导入后会替换掉现在的全部 ${data.records.length} 笔记录和设置，确定吗？\n` +
+      '（不放心的话，可以先点“取消”，下载一份当前数据的备份再导入）'
+  );
+  if (!ok) return;
+
+  const before = data;
+  data = imported;
+  if (!saveData()) {
+    data = before;
+    return;
+  }
+  resetForm();
+  renderAll();
+  showToast(`导入成功，共 ${data.records.length} 笔记录`);
+}
+
+// ---------------------------------------------------------
+// 11. 启动：绑定各种点击事件，第一次画出页面
+// ---------------------------------------------------------
+function init() {
+  // 生成分类和付款方式按钮
+  renderOptions(els.categoryOptions, 'category', CATEGORIES);
+  renderOptions(els.paymentOptions, 'payment', PAYMENTS);
+  resetForm();
+
+  // 底部导航栏
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => showPage(tab.dataset.page));
+  });
+
+  // 记一笔
+  els.form.addEventListener('submit', handleSubmit);
+  els.cancelBtn.addEventListener('click', () => {
+    resetForm();
+    showPage('list');
+  });
+  // 用户一改表单，就把之前的红字提示清掉
+  els.form.addEventListener('input', () => {
+    els.formError.textContent = '';
+  });
+
+  // 月份切换（明细页和统计页的按钮都在这里处理）
+  document.querySelectorAll('[data-month]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const delta = Number(btn.dataset.month);
+      currentMonth = delta === 0 ? monthKey(todayString()) : shiftMonth(currentMonth, delta);
+      renderList();
+      renderStats();
+    });
+  });
+
+  // 明细列表：所有记录共用一个点击监听（叫“事件委托”），
+  // 看点到的是哪个按钮（data-action）、哪笔记录（data-id）
+  els.listContainer.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-action]');
+    if (!btn) return;
+    if (btn.dataset.action === 'edit') startEdit(btn.dataset.id);
+    if (btn.dataset.action === 'delete') deleteRecord(btn.dataset.id);
+  });
+
+  // 设置、导出、导入
+  els.settingsForm.addEventListener('submit', handleSettingsSubmit);
+  els.exportBtn.addEventListener('click', exportData);
+  els.shareBtn.hidden = !canShareFiles();
+  els.shareBtn.addEventListener('click', shareData);
+  els.importBtn.addEventListener('click', () => els.importFile.click());
+  els.importFile.addEventListener('change', () => {
+    const file = els.importFile.files[0];
+    if (file) importData(file);
+    els.importFile.value = ''; // 清空，这样下次选同一个文件也能触发
+  });
+
+  // 手机上网页常常在后台放好几天。再次切回来时：
+  // 如果表单是空的，把日期更新成今天，并刷新各种“今天 / 本月”的数字
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (!editingId && els.amount.value === '') els.date.value = todayString();
+    renderAddSummary();
+    renderList();
+    renderStats();
+  });
+
+  // 请求浏览器“尽量不要自动清理本网站的数据”（不是所有浏览器都支持，不支持也没关系）
+  if (navigator.storage && navigator.storage.persist) {
+    navigator.storage.persist().catch(() => {});
+  }
+
+  renderAll();
+}
+
+init();

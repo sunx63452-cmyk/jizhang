@@ -1,0 +1,628 @@
+/* =========================================================
+   style.css —— 负责网页的“长相”：颜色、大小、间距、排版
+   手机优先：先按手机屏幕设计，屏幕再大也只是居中显示
+   ========================================================= */
+
+/* ---------- 1. 颜色变量 ----------
+   把颜色统一定义成“变量”（以 -- 开头），后面用 var(--名字) 来取。
+   好处：想换颜色只改这一处；深色模式也只需要换一套变量。 */
+:root {
+  color-scheme: light;
+  --bg: #f4f5f7;            /* 页面背景 */
+  --surface: #ffffff;       /* 卡片背景 */
+  --text: #191919;          /* 主要文字 */
+  --text-2: #666666;        /* 次要文字（说明、标签） */
+  --hairline: #e7e7e7;      /* 细分隔线、输入框边框 */
+  --accent: #2370cd;        /* 主色：按钮、选中状态（白字在上面足够清楚） */
+  --accent-ink: #1b64be;    /* 主色当作文字颜色时用的版本 */
+  --bar: #257de0;           /* 统计条形图的颜色 */
+  --bar-track: #cce3fd;     /* 进度条没填满部分的颜色（同一色系的浅色） */
+  --danger: #dc3c3d;        /* 超支、删除等警示色 */
+  --danger-ink: #c62f30;    /* 警示色当作文字时用的版本 */
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --radius: 14px;           /* 卡片圆角 */
+  --nav-h: 60px;            /* 底部导航栏高度 */
+}
+
+/* 手机设成深色模式时，自动换成这一套颜色 */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0b0b0b;
+    --surface: #191919;
+    --text: #efefef;
+    --text-2: #9c9c9c;
+    --hairline: #303030;
+    --accent: #2370cd;
+    --accent-ink: #6aabf1;
+    --bar: #338ced;
+    --bar-track: #0e3d7e;
+    --danger: #dc3c3d;
+    --danger-ink: #eb6263;
+    --shadow: none;
+  }
+}
+
+/* ---------- 2. 基础设置 ---------- */
+/* 让宽高的计算包含内边距和边框，排版更好算 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* 带 hidden 属性的元素一定隐藏（防止被下面的 display 设置覆盖） */
+[hidden] {
+  display: none !important;
+}
+
+html {
+  -webkit-text-size-adjust: 100%; /* 防止 iPhone 横屏时自动放大文字 */
+}
+
+body {
+  margin: 0;
+  /* 字体：优先用手机系统自带字体，中文用苹方/微软雅黑 */
+  font-family: system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-tap-highlight-color: transparent; /* 去掉手机点击时的灰色闪块 */
+}
+
+button,
+input {
+  font: inherit; /* 按钮和输入框默认不继承字体，这里让它们和页面一致 */
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+/* ---------- 3. 顶部标题栏 ---------- */
+.topbar {
+  position: sticky; /* 往下滑时标题栏固定在顶部 */
+  top: 0;
+  z-index: 10;
+  background: var(--bg);
+  /* env(safe-area-inset-top) 是 iPhone 刘海区域的高度，避免标题被挡住 */
+  padding: calc(env(safe-area-inset-top) + 12px) 16px 8px;
+}
+
+.topbar h1 {
+  max-width: 560px;
+  margin: 0 auto;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+/* ---------- 4. 主体区域与页面切换 ---------- */
+main {
+  max-width: 560px; /* 在电脑或平板上也不会拉得太宽 */
+  margin: 0 auto;
+  /* 底部留出导航栏 + iPhone 底部横条的空间，内容不会被挡住 */
+  padding: 4px 16px calc(var(--nav-h) + env(safe-area-inset-bottom) + 24px);
+}
+
+/* 每个页面默认隐藏，只有加了 active 的那个才显示 */
+.page {
+  display: none;
+}
+
+.page.active {
+  display: block;
+}
+
+/* ---------- 5. 卡片 ---------- */
+.card {
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 16px;
+  margin: 0 0 12px;
+}
+
+.card-title {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.hint {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+/* ---------- 6. 表单 ---------- */
+.field {
+  display: block;
+  margin-bottom: 18px;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+/* 输入框：字号至少 16px，否则 iPhone 一点输入框就会自动放大页面 */
+input[type="text"],
+input[type="number"],
+input[type="date"] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px; /* 足够大，手指好点 */
+  padding: 10px 12px;
+  font-size: 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--bg);
+  -webkit-appearance: none; /* 去掉 iPhone 输入框的默认样式 */
+  appearance: none;
+}
+
+input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* iPhone 的日期框默认文字居中，这里改成靠左 */
+input[type="date"]::-webkit-date-and-time-value {
+  text-align: left;
+}
+
+/* 金额输入：前面带一个 € 符号，数字写得大一些 */
+.amount-wrap {
+  position: relative;
+  display: block;
+}
+
+.currency {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--text-2);
+  pointer-events: none; /* 点到 € 符号时也能点进输入框 */
+}
+
+input.amount-input {
+  min-height: 64px;
+  padding-left: 44px;
+  font-size: 32px;
+  font-weight: 600;
+}
+
+/* 选项按钮（分类、付款方式）：本质是单选框，外观做成方块按钮 */
+.chips {
+  display: grid;
+  gap: 8px;
+}
+
+.chips-2 {
+  grid-template-columns: repeat(2, 1fr); /* 一行两个 */
+}
+
+.chips-3 {
+  grid-template-columns: repeat(3, 1fr); /* 一行三个 */
+}
+
+.chip {
+  position: relative;
+}
+
+/* 把真正的圆形单选框藏起来（但仍然能用键盘和读屏软件操作） */
+.chip input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+/* 看得见的“按钮”其实是单选框后面的 span */
+.chip span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 46px;
+  padding: 6px 4px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: 15px;
+  text-align: center;
+  user-select: none;
+}
+
+/* :checked 表示“被选中”，+ span 表示紧跟在它后面的 span —— 选中后变成蓝底白字 */
+.chip input:checked + span {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.chip input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 出错提示：红字；里面没有文字时整个隐藏 */
+.form-error {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--danger-ink);
+}
+
+.form-error:empty {
+  display: none;
+}
+
+/* ---------- 7. 按钮 ---------- */
+.btn {
+  display: block;
+  width: 100%;
+  min-height: 50px;
+  margin-top: 10px;
+  padding: 10px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.btn:first-child {
+  margin-top: 0;
+}
+
+.btn:active {
+  opacity: 0.8; /* 按下去时稍微变淡，给手指一个反馈 */
+}
+
+/* 次要按钮：白底蓝字 */
+.btn-secondary {
+  background: transparent;
+  color: var(--accent-ink);
+  border-color: var(--hairline);
+}
+
+.add-summary {
+  margin: 4px 4px 0;
+  font-size: 14px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+/* ---------- 8. 月份切换条 ---------- */
+.month-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding: 4px;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.month-arrow {
+  width: 48px;
+  height: 44px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  font-size: 28px;
+  line-height: 1;
+  color: var(--accent-ink);
+}
+
+.month-label {
+  flex: 1;
+  height: 44px;
+  border: none;
+  background: none;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+/* ---------- 9. 明细列表 ---------- */
+.day-group {
+  margin-bottom: 12px;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+/* 每天的小标题：左边日期，右边当天小计 */
+.day-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 16px;
+  font-size: 13px;
+  color: var(--text-2);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.record {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.record:last-child {
+  border-bottom: none;
+}
+
+/* 记录主体是一个按钮：点一下进入修改 */
+.record-main {
+  flex: 1;
+  min-width: 0; /* 让里面过长的备注可以被“…”截断 */
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px 12px 16px;
+  border: none;
+  background: none;
+  text-align: left;
+}
+
+.record-icon {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: 20px;
+}
+
+.record-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.record-title {
+  font-size: 15px;
+}
+
+.record-sub {
+  font-size: 13px;
+  color: var(--text-2);
+  white-space: nowrap;      /* 不换行 */
+  overflow: hidden;         /* 超出部分隐藏 */
+  text-overflow: ellipsis;  /* 并显示成“…” */
+}
+
+.record-amount {
+  flex-shrink: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums; /* 数字等宽，上下对齐更整齐 */
+  white-space: nowrap;
+}
+
+.record-delete {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 0 16px 0 10px;
+  border: none;
+  background: none;
+  font-size: 14px;
+  color: var(--danger-ink);
+}
+
+/* 没有数据时的空白提示 */
+.empty {
+  padding: 40px 16px;
+  text-align: center;
+  color: var(--text-2);
+}
+
+/* ---------- 10. 统计页 ---------- */
+.hero-label {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.hero-value {
+  font-size: 48px;
+  font-weight: 600;
+  line-height: 1.15;
+  margin: 4px 0;
+  word-break: break-all;
+}
+
+.hero-sub {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+/* 分类/付款方式汇总的每一行：上面是名称和金额，下面是条形 */
+.bd-row {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.bd-row:first-child {
+  padding-top: 0;
+}
+
+.bd-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.bd-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.bd-pct {
+  margin-left: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.bd-amount {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 条形：从左边长出来，右端圆角，左端是直的 */
+.bd-bar {
+  height: 8px;
+  margin-top: 6px;
+}
+
+.bd-bar-fill {
+  height: 100%;
+  min-width: 3px; /* 很小的比例也至少能看见一点 */
+  border-radius: 0 4px 4px 0;
+  background: var(--bar);
+}
+
+/* 银行卡卡片：2×2 的数字格子 */
+.bank-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 12px;
+  margin-bottom: 14px;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.stat-value {
+  font-size: 20px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.stat-value.big {
+  font-size: 26px;
+}
+
+.stat-value.negative {
+  color: var(--danger-ink);
+}
+
+/* 进度条：底色是浅蓝，填充是深蓝；超支时变红 */
+.meter {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bar-track);
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--bar);
+}
+
+.meter-fill.over {
+  background: var(--danger);
+}
+
+.meter-text {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.warning-text {
+  margin: 10px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--danger-ink);
+}
+
+/* ---------- 11. 底部导航栏 ---------- */
+.tabbar {
+  position: fixed; /* 固定在屏幕底部 */
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  background: var(--surface);
+  border-top: 1px solid var(--hairline);
+  padding-bottom: env(safe-area-inset-bottom); /* 给 iPhone 底部横条留位置 */
+}
+
+.tab {
+  flex: 1;
+  max-width: 140px;
+  height: var(--nav-h);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: none;
+  background: none;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.tab-icon {
+  font-size: 22px;
+  line-height: 1;
+  filter: grayscale(1); /* 没选中的图标变灰 */
+  opacity: 0.6;
+}
+
+.tab.active {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.tab.active .tab-icon {
+  filter: none;
+  opacity: 1;
+}
+
+/* ---------- 12. 小提示（Toast） ---------- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 16px);
+  z-index: 30;
+  max-width: 90vw;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(25, 25, 25, 0.92);
+  color: #fff;
+  font-size: 15px;
+  opacity: 0; /* 平时透明看不见 */
+  pointer-events: none;
+  transform: translate(-50%, 20px);
+  transition: opacity 0.2s, transform 0.2s; /* 出现/消失时有个小动画 */
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}

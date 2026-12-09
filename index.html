@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<!-- lang="zh-CN" 告诉浏览器这是简体中文页面（影响字体选择、读屏软件发音等） -->
+<html lang="zh-CN">
+<head>
+  <!-- 用 UTF-8 编码，中文才不会乱码 -->
+  <meta charset="UTF-8">
+  <!-- 手机适配的关键一行：让页面宽度等于手机屏幕宽度，不要缩小显示
+       viewport-fit=cover 让页面铺满 iPhone 的刘海屏，安全区由 CSS 处理 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- 手机浏览器顶部状态栏的颜色（浅色/深色模式各一个） -->
+  <meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
+  <!-- 下面几行让网页“添加到主屏幕”后像一个独立 App 一样打开（没有浏览器地址栏） -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="记账本">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>记账本</title>
+  <!-- 引入样式文件（外观都写在 style.css 里） -->
+  <link rel="stylesheet" href="style.css">
+  <!-- 引入脚本文件（功能都写在 app.js 里）。
+       defer 的意思是：等整个页面的 HTML 读完了再运行脚本，这样脚本里一定能找到页面元素 -->
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <!-- ============ 顶部标题栏 ============ -->
+  <header class="topbar">
+    <h1 id="page-title">记一笔</h1>
+  </header>
+
+  <main>
+    <!-- ============ 页面 1：记一笔 ============
+         四个页面都写在同一个 HTML 里，同一时间只显示带 active 的那一个（这就是“单页”） -->
+    <section id="page-add" class="page active">
+      <!-- novalidate：关掉浏览器自带的表单检查，统一由 app.js 用中文提示 -->
+      <form id="record-form" class="card" novalidate>
+        <!-- 金额：type="text" + inputmode="decimal" 会在手机上弹出带小数点的数字键盘，
+             而且能输入法式写法的逗号（12,50），app.js 会自动把逗号换成小数点 -->
+        <label class="field">
+          <span class="field-label">金额</span>
+          <span class="amount-wrap">
+            <span class="currency">€</span>
+            <input id="amount" class="amount-input" type="text" inputmode="decimal"
+                   placeholder="0.00" autocomplete="off">
+          </span>
+        </label>
+
+        <label class="field">
+          <span class="field-label">日期</span>
+          <input id="date" type="date">
+        </label>
+
+        <!-- 分类和付款方式的按钮由 app.js 根据列表自动生成，这里只留一个空盒子 -->
+        <div class="field">
+          <span class="field-label">分类</span>
+          <div id="category-options" class="chips chips-2" role="radiogroup" aria-label="分类"></div>
+        </div>
+
+        <div class="field">
+          <span class="field-label">付款方式</span>
+          <div id="payment-options" class="chips chips-3" role="radiogroup" aria-label="付款方式"></div>
+        </div>
+
+        <label class="field">
+          <span class="field-label">备注（可不填）</span>
+          <input id="note" type="text" maxlength="100" placeholder="比如：超市买菜" autocomplete="off">
+        </label>
+
+        <!-- 出错时在这里显示红字提示，平时是空的（CSS 会把空的隐藏） -->
+        <p id="form-error" class="form-error" role="alert"></p>
+
+        <button id="submit-btn" class="btn" type="submit">记一笔</button>
+        <!-- hidden：默认隐藏，只有在“修改记录”时才显示“取消”按钮 -->
+        <button id="cancel-btn" class="btn btn-secondary" type="button" hidden>取消修改</button>
+      </form>
+
+      <!-- 小结：今天和本月已经花了多少 -->
+      <p id="add-summary" class="add-summary"></p>
+    </section>
+
+    <!-- ============ 页面 2：明细 ============ -->
+    <section id="page-list" class="page">
+      <!-- 月份切换条：data-month 表示点了以后月份要 -1（上个月）、+1（下个月）或 0（回到本月） -->
+      <div class="month-bar">
+        <button type="button" class="month-arrow" data-month="-1" aria-label="上个月">‹</button>
+        <button type="button" class="month-label" data-month="0" aria-label="回到本月"></button>
+        <button type="button" class="month-arrow" data-month="1" aria-label="下个月">›</button>
+      </div>
+      <!-- 记录列表由 app.js 生成后放进这里 -->
+      <div id="list-container"></div>
+    </section>
+
+    <!-- ============ 页面 3：统计 ============ -->
+    <section id="page-stats" class="page">
+      <div class="month-bar">
+        <button type="button" class="month-arrow" data-month="-1" aria-label="上个月">‹</button>
+        <button type="button" class="month-label" data-month="0" aria-label="回到本月"></button>
+        <button type="button" class="month-arrow" data-month="1" aria-label="下个月">›</button>
+      </div>
+
+      <!-- 本月总支出（大数字） -->
+      <div class="card">
+        <div id="stats-total-label" class="hero-label">本月总支出</div>
+        <div id="stats-total" class="hero-value">€0.00</div>
+        <div id="stats-count" class="hero-sub"></div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">按分类</h2>
+        <div id="by-category"></div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">按付款方式</h2>
+        <div id="by-payment"></div>
+      </div>
+
+      <!-- 法国银行卡全年预算 -->
+      <div class="card">
+        <h2 id="bank-title" class="card-title">法国银行卡</h2>
+        <div id="bank-body"></div>
+      </div>
+    </section>
+
+    <!-- ============ 页面 4：设置 ============ -->
+    <section id="page-settings" class="page">
+      <form id="settings-form" class="card" novalidate>
+        <h2 class="card-title">法国银行卡全年预算</h2>
+        <p class="hint">填上这一年卡里准备花的总金额。统计页会用它减去这一年里用“法国银行卡”付的所有支出，算出还剩多少、平均每月还能花多少。</p>
+
+        <label class="field">
+          <span class="field-label">年份</span>
+          <input id="bank-year" type="number" inputmode="numeric" min="2000" max="2100">
+        </label>
+
+        <label class="field">
+          <span class="field-label">初始金额（€）</span>
+          <input id="bank-initial" type="text" inputmode="decimal" placeholder="比如：12000" autocomplete="off">
+        </label>
+
+        <p id="settings-error" class="form-error" role="alert"></p>
+        <button class="btn" type="submit">保存设置</button>
+      </form>
+
+      <div class="card">
+        <h2 class="card-title">备份数据</h2>
+        <p class="hint">数据只保存在这台手机的这个浏览器里，不会上传到任何地方。清除浏览器数据、换手机都会让记录消失，所以记得定期导出备份。</p>
+        <p id="record-count" class="hint"></p>
+
+        <button id="export-btn" class="btn" type="button">下载备份文件</button>
+        <!-- “分享”按钮：手机支持时才显示，可以直接发到微信、邮件或存到“文件” -->
+        <button id="share-btn" class="btn btn-secondary" type="button" hidden>分享备份文件（发到微信 / 存到文件）</button>
+        <button id="import-btn" class="btn btn-secondary" type="button">从备份文件导入</button>
+        <!-- 真正选文件的控件，长得不好看所以藏起来，点上面的“导入”按钮时由 app.js 帮忙点它 -->
+        <input id="import-file" type="file" accept=".json,application/json" hidden>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">小提示</h2>
+        <p class="hint">iPhone：用 Safari 打开本页 → 点底部“分享”按钮 → “添加到主屏幕”。之后从桌面图标打开，用起来像 App，数据也更不容易被系统清理。</p>
+        <p class="hint">安卓：用 Chrome 打开本页 → 右上角菜单 → “添加到主屏幕”。</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ 底部导航栏 ============
+       data-page 写的是要切换到哪个页面，app.js 读这个值来切换 -->
+  <nav class="tabbar" aria-label="主导航">
+    <button type="button" class="tab active" data-page="add" aria-current="page">
+      <span class="tab-icon" aria-hidden="true">✏️</span>记一笔
+    </button>
+    <button type="button" class="tab" data-page="list">
+      <span class="tab-icon" aria-hidden="true">📋</span>明细
+    </button>
+    <button type="button" class="tab" data-page="stats">
+      <span class="tab-icon" aria-hidden="true">📊</span>统计
+    </button>
+    <button type="button" class="tab" data-page="settings">
+      <span class="tab-icon" aria-hidden="true">⚙️</span>设置
+    </button>
+  </nav>
+
+  <!-- 屏幕下方短暂弹出的小提示（比如“已保存”） -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

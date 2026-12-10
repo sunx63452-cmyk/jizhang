@@ -229,6 +229,21 @@ const els = {
   bankTitle: document.getElementById('bank-title'),
   bankBody: document.getElementById('bank-body'),
   // 设置
+  syncCard: document.getElementById('sync-card'),
+  syncLogin: document.getElementById('sync-login'),
+  syncEmail: document.getElementById('sync-email'),
+  syncPassword: document.getElementById('sync-password'),
+  syncError: document.getElementById('sync-error'),
+  syncLoginBtn: document.getElementById('sync-login-btn'),
+  syncRegisterBtn: document.getElementById('sync-register-btn'),
+  syncResetBtn: document.getElementById('sync-reset-btn'),
+  syncInfo: document.getElementById('sync-info'),
+  syncUserEmail: document.getElementById('sync-user-email'),
+  syncStatus: document.getElementById('sync-status'),
+  syncLogoutBtn: document.getElementById('sync-logout-btn'),
+  syncLogoutClearBtn: document.getElementById('sync-logout-clear-btn'),
+  syncBadge: document.getElementById('sync-badge'),
+  backupSyncNote: document.getElementById('backup-sync-note'),
   settingsForm: document.getElementById('settings-form'),
   aiKeyForm: document.getElementById('ai-key-form'),
   aiKey: document.getElementById('ai-key'),
@@ -741,6 +756,7 @@ function handleSubmit(event) {
       Object.assign(record, { type, amount, currency, date, category, payment, note });
     }
     if (!saveData()) return;
+    syncChanged({ upsert: [editingId] }); // 登录了同步的话，传到云端
     currentMonth = monthKey(date); // 明细页跳到这笔记录所在的月份
     resetForm();
     renderAll();
@@ -748,7 +764,7 @@ function handleSubmit(event) {
     showToast('已保存修改');
   } else {
     // 新增：在记录列表最后加一笔
-    data.records.push({
+    const newRecord = {
       id: makeId(),
       type,
       amount,
@@ -758,11 +774,13 @@ function handleSubmit(event) {
       payment,
       note,
       createdAt: Date.now(),
-    });
+    };
+    data.records.push(newRecord);
     if (!saveData()) {
       data.records.pop(); // 没存进去就撤销，保持和手机里存的一致
       return;
     }
+    syncChanged({ upsert: [newRecord.id] }); // 登录了同步的话，传到云端
     resetForm();
     renderAll();
     showToast(`已记下${type === 'income' ? '收入' : ''} ${formatMoney(amount, currency)}`);
@@ -934,6 +952,7 @@ function deleteRecord(id) {
     data.records = before; // 没存进去就恢复
     return;
   }
+  syncChanged({ remove: [id] }); // 登录了同步的话，其他设备也删掉
   if (editingId === id) resetForm(); // 正在修改的那笔被删了，表单也要复原
   renderAll();
   showToast('已删除');
@@ -1299,6 +1318,7 @@ function handleSettingsSubmit(event) {
     data.settings = before;
     return;
   }
+  syncChanged({ settings: true });
   renderAll();
   showToast('设置已保存');
 }
@@ -1359,9 +1379,11 @@ async function importData(file) {
     return;
   }
 
+  const syncNote = loadSyncState() ? '\n已登录同步：所有登录同一个账号的设备也会变成这份备份的内容。\n' : '';
   const ok = confirm(
     `备份文件里有 ${imported.records.length} 笔记录。\n\n` +
       `导入后会替换掉现在的全部 ${data.records.length} 笔记录和设置，确定吗？\n` +
+      syncNote +
       '（不放心的话，可以先点“取消”，下载一份当前数据的备份再导入）'
   );
   if (!ok) return;
@@ -1372,6 +1394,13 @@ async function importData(file) {
     data = before;
     return;
   }
+  // 登录了同步的话：云端也换成这份备份（备份里没有的标记删除）
+  const keep = new Set(data.records.map((r) => r.id));
+  syncChanged({
+    upsert: data.records.map((r) => r.id),
+    remove: before.records.filter((r) => !keep.has(r.id)).map((r) => r.id),
+    settings: true,
+  });
   resetForm();
   renderAll();
   showToast(`导入成功，共 ${data.records.length} 笔记录`);
@@ -2045,6 +2074,7 @@ function saveAiSelected() {
     data.records.splice(data.records.length - newRecords.length); // 没存进去就撤销
     return;
   }
+  syncChanged({ upsert: newRecords.map((r) => r.id) });
   aiCandidates = [];
   renderAiResults();
   setAiStatus('');
@@ -2053,7 +2083,558 @@ function saveAiSelected() {
 }
 
 // ---------------------------------------------------------
-// 12. 检查网页有没有新版本
+// 12. 多设备同步（Firebase）
+// ---------------------------------------------------------
+// 登录同一个账号的设备看到同一份账。做法：
+//   - 这台设备的 localStorage 仍然是“主账本”，页面都从它读数据。不登录时和以前完全一样，也不联网
+//   - 本机改了什么（新增、修改、删除、改预算设置），先记在“待上传清单”（pending）里，再传到云端；
+//     云端确认收到后才从清单里划掉。没网时清单留着，有网再传，关掉网页也不会丢
+//   - 同时“监听”云端：别的设备改了什么，几秒内就收到，更新到本机
+//   - 删除不是真的删掉云端的那条，而是标记 deleted: true（叫“墓碑”），其他设备看到后才知道要删
+//   - 只读“上次同步之后变过的”记录（updatedAt 比上次新的），省 Firebase 的免费额度
+// 云端的数据放在 users/{账号编号}/records/{记录编号} 和 users/{账号编号}/meta/settings。
+// Firestore 的安全规则保证每个账号只能读写自己的那一份（规则见 README）。
+
+// Firebase 项目的配置（Firebase 网站 → 项目设置 → 你的应用 里能看到）。
+// 这些不是密码，写在网页代码里没关系，安全靠 Firestore 的规则保证。
+// 是 null 时表示还没设置，设置页就不显示同步卡片
+const FIREBASE_CONFIG = null;
+// Firebase 官方提供的网页版工具包（Google 自己的网址），只有登录同步时才下载
+const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/13.5.0/';
+const SYNC_STATE_KEY = 'jizhang-sync';           // 这台设备登录的账号和同步进度
+const SYNC_PENDING_KEY = 'jizhang-sync-pending'; // 还没传上云端的改动
+const SYNC_BATCH_SIZE = 400;                     // 一次最多传几条（Firestore 一批最多 500 条）
+const SYNC_OVERLAP = 5 * 60 * 1000;              // 每次打开时多读最近 5 分钟的变化，保险起见
+
+// 本地测试用：只有在自己电脑上（localhost）打开“…/index.html?emulator”时，才连本机的 Firebase 模拟器。
+// 放到网上后 hostname 不是 localhost，这两行不起作用
+const SYNC_EMULATOR = location.hostname === 'localhost' && new URLSearchParams(location.search).has('emulator');
+const EMULATOR_CONFIG = { apiKey: 'demo-key', authDomain: 'demo-jizhang.firebaseapp.com', projectId: 'demo-jizhang', appId: 'demo-app' };
+
+let fb = null;             // 加载好的 Firebase：{ auth, db, a: 登录相关函数, f: 数据库相关函数 }
+let fbLoading = null;      // 正在下载 Firebase 时的 Promise，避免重复下载
+let authReady = false;     // Firebase 是否已经告诉我们“现在登录的是谁（或者没登录）”
+let syncUser = null;       // 当前登录的账号，没登录时是 null
+let syncUnsubs = [];       // 停止监听云端用的函数
+let firstMergeWaiting = false; // 这台设备第一次同步，正在等云端的完整结果
+let syncFlushing = false;  // 正在上传
+let syncFlushAgain = false; // 上传期间又有新改动，传完再传一次
+let syncErrorText = '';    // 最近一次同步出错的原因（给用户看的中文）
+
+// 用哪个 Firebase 项目。还没设置时是 null
+function syncConfig() {
+  return SYNC_EMULATOR ? EMULATOR_CONFIG : FIREBASE_CONFIG;
+}
+
+// ---- 本机保存的同步信息 ----
+
+// { uid: 账号编号, email: 邮箱, since: 上次同步到的云端时间（毫秒） }，没登录过是 null
+function loadSyncState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SYNC_STATE_KEY));
+    if (s && typeof s.uid === 'string' && Number.isFinite(s.since)) return s;
+  } catch (err) {
+    // 读不出来就当作没登录过
+  }
+  return null;
+}
+
+function saveSyncState(state) {
+  try {
+    if (state) localStorage.setItem(SYNC_STATE_KEY, JSON.stringify(state));
+    else localStorage.removeItem(SYNC_STATE_KEY);
+  } catch (err) {
+    console.warn('保存同步状态失败', err);
+  }
+}
+
+// 待上传清单：{ records: { 记录编号: { op: 'upsert'（新增或修改）| 'delete', stamp } }, settings: stamp 或 null }
+// stamp 是每次改动的小编号：上传期间同一笔又被改了，编号就不一样，传完不会误把新改动划掉
+function loadPending() {
+  try {
+    const p = JSON.parse(localStorage.getItem(SYNC_PENDING_KEY));
+    if (p && p.records && typeof p.records === 'object') return { records: p.records, settings: p.settings || null };
+  } catch (err) {
+    // 坏了就当作没有
+  }
+  return { records: {}, settings: null };
+}
+
+function savePending(p) {
+  try {
+    localStorage.setItem(SYNC_PENDING_KEY, JSON.stringify(p));
+  } catch (err) {
+    console.warn('保存待上传清单失败', err);
+  }
+}
+
+function pendingCount() {
+  const p = loadPending();
+  return Object.keys(p.records).length + (p.settings ? 1 : 0);
+}
+
+// 本机数据改了以后调用：记进待上传清单，然后马上试着上传。
+// 只有这台设备登录了同步才记；没登录时什么都不做（和以前一样只存本机）
+function syncChanged({ upsert = [], remove = [], settings = false }) {
+  if (!loadSyncState()) return;
+  const p = loadPending();
+  upsert.forEach((id) => { p.records[id] = { op: 'upsert', stamp: makeId() }; });
+  remove.forEach((id) => { p.records[id] = { op: 'delete', stamp: makeId() }; });
+  if (settings) p.settings = makeId();
+  savePending(p);
+  flushPending();
+}
+
+// ---- 下载 Firebase、连上账号 ----
+
+// 下载 Firebase 工具包并初始化。只会下载一次
+function loadFirebase() {
+  if (fb) return Promise.resolve(fb);
+  if (!fbLoading) {
+    fbLoading = (async () => {
+      // import()：运行到这里时才去下载这几个文件（不登录同步的设备就不用下载）
+      const [appMod, authMod, fsMod] = await Promise.all([
+        import(FIREBASE_SDK + 'firebase-app.js'),
+        import(FIREBASE_SDK + 'firebase-auth.js'),
+        import(FIREBASE_SDK + 'firebase-firestore.js'),
+      ]);
+      const app = appMod.initializeApp(syncConfig());
+      const auth = authMod.getAuth(app); // 登录状态会自动记在手机上，下次打开不用重新登录
+      const db = fsMod.initializeFirestore(app, {});
+      if (SYNC_EMULATOR) {
+        authMod.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+        fsMod.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+      }
+      fb = { auth, db, a: authMod, f: fsMod };
+      // 登录、退出、打开网页时恢复登录，都会调用 handleAuthChange
+      authMod.onAuthStateChanged(auth, handleAuthChange);
+      return fb;
+    })();
+    fbLoading.catch(() => {
+      fbLoading = null; // 下载失败（比如没网），下次再试
+    });
+  }
+  return fbLoading;
+}
+
+// 打开网页时：这台设备之前登录过，就自动连上
+function startSync() {
+  if (!syncConfig()) return;
+  syncErrorText = '';
+  renderSyncUI();
+  loadFirebase().catch((err) => {
+    syncErrorText = syncErrorMessage(err);
+    renderSyncUI();
+  });
+}
+
+// Firebase 告诉我们登录的账号变了（或者没登录）
+function handleAuthChange(user) {
+  authReady = true;
+  stopListening();
+  syncUser = user;
+  if (user) {
+    let state = loadSyncState();
+    if (!state || state.uid !== user.uid) {
+      // 这台设备第一次登录这个账号：从头同步。之前别的账号留下的待上传清单不能传到这个账号里
+      state = { uid: user.uid, email: user.email || '', since: 0 };
+      saveSyncState(state);
+      savePending({ records: {}, settings: null });
+    }
+    syncErrorText = '';
+    startListening(state);
+    flushPending();
+  }
+  renderSyncUI();
+}
+
+// ---- 云端 → 本机 ----
+
+function recordsCollection() {
+  return fb.f.collection(fb.db, 'users', syncUser.uid, 'records');
+}
+
+function settingsDoc() {
+  return fb.f.doc(fb.db, 'users', syncUser.uid, 'meta', 'settings');
+}
+
+// 开始监听云端的变化
+function startListening(state) {
+  const f = fb.f;
+  firstMergeWaiting = state.since === 0;
+  // 只要上次同步之后变过的记录（第一次 since 是 0，就是全部）
+  const from = Math.max(0, state.since - SYNC_OVERLAP);
+  const q = f.query(recordsCollection(), f.where('updatedAt', '>=', f.Timestamp.fromMillis(from)));
+  // includeMetadataChanges：结果从“临时的”变成“服务器确认的”时也通知我们
+  const options = { includeMetadataChanges: true };
+  syncUnsubs.push(
+    f.onSnapshot(q, options, handleRecordsSnapshot, handleListenError),
+    f.onSnapshot(settingsDoc(), options, handleSettingsSnapshot, handleListenError)
+  );
+}
+
+function stopListening() {
+  syncUnsubs.forEach((unsub) => unsub());
+  syncUnsubs = [];
+  firstMergeWaiting = false;
+}
+
+function handleListenError(err) {
+  console.warn('同步监听出错', err);
+  syncErrorText = syncErrorMessage(err);
+  renderSyncUI();
+}
+
+// 把一条云端的记录放进本机（更新、新增或删除）。本机有变化时返回 true
+function applyRemoteRecord(id, d, pending) {
+  if (pending.records[id]) return false; // 本机的改动还没传上去，以本机的为准
+  const index = data.records.findIndex((r) => r.id === id);
+  if (d.deleted) {
+    if (index === -1) return false;
+    data.records.splice(index, 1);
+    return true;
+  }
+  let record;
+  try {
+    record = normalizeRecord({ ...d, id }, 0, new Set()); // 和导入备份一样检查一遍
+  } catch (err) {
+    console.warn('云端有一条记录格式不对，跳过', id, err);
+    return false;
+  }
+  if (index === -1) {
+    data.records.push(record);
+    return true;
+  }
+  if (JSON.stringify(data.records[index]) === JSON.stringify(record)) return false;
+  data.records[index] = record;
+  return true;
+}
+
+// 云端“记录”有变化
+function handleRecordsSnapshot(snap) {
+  if (firstMergeWaiting) {
+    if (snap.metadata.fromCache) return; // 还没拿到服务器的完整结果，先等等
+    firstMergeWaiting = false;
+    firstMerge(snap);
+    return;
+  }
+  const pending = loadPending();
+  let changed = false;
+  let maxTime = 0;
+  snap.docChanges().forEach((change) => {
+    // removed：只是暂时不在查询结果里（本机刚写、服务器时间还没定时会这样），不是删除。
+    // 真正的删除是“墓碑”（deleted: true），走下面的 added / modified
+    if (change.type === 'removed') return;
+    changed = applyRemoteRecord(change.doc.id, change.doc.data(), pending) || changed;
+    maxTime = Math.max(maxTime, serverTime(change.doc));
+  });
+  // 只有服务器确认过的结果，才拿来更新“同步到哪里了”
+  afterRemoteChange(changed, snap.metadata.fromCache ? 0 : maxTime);
+}
+
+// 云端确认过的修改时间（毫秒）。本机刚写、服务器还没确认的是 0
+function serverTime(docSnap) {
+  if (docSnap.metadata.hasPendingWrites) return 0;
+  const t = docSnap.get('updatedAt');
+  return t && typeof t.toMillis === 'function' ? t.toMillis() : 0;
+}
+
+// 收到云端变化后：保存、更新页面、记下同步到哪里了
+function afterRemoteChange(changed, maxTime) {
+  if (changed) {
+    saveData();
+    // 正在修改的那一笔被别的设备删掉了
+    if (editingId && !data.records.some((r) => r.id === editingId)) {
+      resetForm();
+      showToast('正在修改的这笔已在其他设备上删除');
+    }
+    renderAddSummary();
+    renderList();
+    renderStats();
+    els.recordCount.textContent = `目前一共有 ${data.records.length} 笔记录。`;
+  }
+  const state = loadSyncState();
+  if (state && maxTime > state.since) {
+    state.since = maxTime;
+    saveSyncState(state);
+  }
+  renderSyncUI();
+}
+
+// 这台设备第一次同步：把本机原有的记录和云端的合在一起
+function firstMerge(snap) {
+  const cloudIds = new Set(snap.docs.map((d) => d.id));
+  const cloudLive = snap.docs.filter((d) => !d.get('deleted')).length;
+  const localOnly = data.records.filter((r) => !cloudIds.has(r.id));
+
+  let upload = true;
+  if (localOnly.length > 0 && cloudLive > 0) {
+    upload = confirm(
+      `这台设备上有 ${localOnly.length} 笔记录还不在云端（云端已有 ${cloudLive} 笔）。\n\n` +
+        '点“确定”：把这些也加到云端，所有设备都会看到。\n' +
+        `点“取消”：丢掉这台设备上的这 ${localOnly.length} 笔，只用云端的记录。`
+    );
+  }
+  if (!upload) {
+    const drop = new Set(localOnly.map((r) => r.id));
+    data.records = data.records.filter((r) => !drop.has(r.id));
+    const p = loadPending(); // 这期间刚记的、也被丢掉的，不用再上传
+    drop.forEach((id) => { delete p.records[id]; });
+    savePending(p);
+  }
+
+  const pending = loadPending();
+  let maxTime = 0;
+  snap.docs.forEach((docSnap) => {
+    applyRemoteRecord(docSnap.id, docSnap.data(), pending);
+    maxTime = Math.max(maxTime, serverTime(docSnap));
+  });
+  saveData();
+  if (upload && localOnly.length > 0) {
+    syncChanged({ upsert: localOnly.map((r) => r.id) });
+    showToast(`已把这台设备上的 ${localOnly.length} 笔记录传到云端`);
+  }
+  afterRemoteChange(true, maxTime);
+}
+
+// 云端“预算设置”有变化
+function handleSettingsSnapshot(snap) {
+  if (snap.metadata.fromCache) return; // 只认服务器的结果
+  if (loadPending().settings) return;  // 本机的设置还没传上去，以本机的为准
+  if (!snap.exists()) {
+    syncChanged({ settings: true }); // 云端还没有设置：把本机的传上去
+    return;
+  }
+  const s = snap.data();
+  if (!isDateString(s.bankStart) || !Number.isFinite(s.bankInitial) || s.bankInitial < 0) return;
+  if (s.bankStart === data.settings.bankStart && s.bankInitial === data.settings.bankInitial) return;
+  data.settings = { bankStart: s.bankStart, bankInitial: s.bankInitial };
+  saveData();
+  renderStats();
+  // 用户正在设置页填写时不打断，免得填到一半被改掉
+  if (document.activeElement !== els.bankStart && document.activeElement !== els.bankInitial) renderSettings();
+}
+
+// ---- 本机 → 云端 ----
+
+// 把待上传清单传到云端。传完一批、服务器确认后，才从清单里划掉
+async function flushPending() {
+  renderSyncUI();
+  if (!fb || !syncUser) return;
+  if (syncFlushing) {
+    syncFlushAgain = true;
+    return;
+  }
+  syncFlushing = true;
+  try {
+    let keepGoing = true;
+    while (keepGoing) {
+      syncFlushAgain = false;
+      const p = loadPending();
+      const ids = Object.keys(p.records).slice(0, SYNC_BATCH_SIZE);
+      const sendSettings = Boolean(p.settings) && ids.length < SYNC_BATCH_SIZE;
+      if (ids.length === 0 && !sendSettings) break;
+
+      const f = fb.f;
+      const batch = f.writeBatch(fb.db);
+      ids.forEach((id) => {
+        const ref = f.doc(recordsCollection(), id);
+        const record = data.records.find((r) => r.id === id);
+        if (p.records[id].op === 'delete' || !record) {
+          batch.set(ref, { deleted: true, updatedAt: f.serverTimestamp() });
+        } else {
+          const fields = { ...record, updatedAt: f.serverTimestamp() };
+          delete fields.id; // 编号已经是云端文档的名字，不用再存一遍
+          batch.set(ref, fields);
+        }
+      });
+      if (sendSettings) {
+        batch.set(settingsDoc(), {
+          bankStart: data.settings.bankStart,
+          bankInitial: data.settings.bankInitial,
+          updatedAt: f.serverTimestamp(),
+        });
+      }
+      // 等服务器确认收到。没网时会一直等，有网后自动发出去
+      await batch.commit();
+      if (!loadSyncState()) return; // 等的期间已经退出登录了
+
+      // 划掉传上去的。传的期间又改过的（stamp 变了）留着，下一轮再传
+      const now = loadPending();
+      ids.forEach((id) => {
+        if (now.records[id] && now.records[id].stamp === p.records[id].stamp) delete now.records[id];
+      });
+      if (sendSettings && now.settings === p.settings) now.settings = null;
+      savePending(now);
+      syncErrorText = '';
+      renderSyncUI();
+      keepGoing = syncFlushAgain || pendingCount() > 0;
+    }
+  } catch (err) {
+    console.warn('上传到云端失败', err);
+    syncErrorText = syncErrorMessage(err);
+  } finally {
+    syncFlushing = false;
+    renderSyncUI();
+  }
+}
+
+// ---- 登录、注册、退出 ----
+
+// 把 Firebase 的错误翻译成中文
+function syncErrorMessage(err) {
+  const code = (err && err.code) || '';
+  const messages = {
+    'auth/invalid-email': '邮箱格式不对',
+    'auth/missing-password': '请输入密码',
+    'auth/invalid-credential': '邮箱或密码不对',
+    'auth/invalid-login-credentials': '邮箱或密码不对',
+    'auth/wrong-password': '邮箱或密码不对',
+    'auth/user-not-found': '邮箱或密码不对',
+    'auth/email-already-in-use': '这个邮箱已经注册过了，直接点“登录”就行',
+    'auth/weak-password': '密码太短了，至少要 6 位',
+    'auth/password-does-not-meet-requirements': '密码太简单了，换一个长一点的',
+    'auth/network-request-failed': '联网失败，请检查网络后再试',
+    'auth/too-many-requests': '试的次数太多了，请过一会儿再试',
+    'auth/admin-restricted-operation': '这个记账本不开放注册新账号',
+    'auth/operation-not-allowed': 'Firebase 里还没启用“电子邮件/密码”登录',
+    'auth/user-disabled': '这个账号已被停用',
+    'permission-denied': '云端拒绝访问：请检查 Firestore 的安全规则',
+    unavailable: '连不上云端，有网后会自动重试',
+    unauthenticated: '登录已失效，请重新登录',
+  };
+  if (messages[code]) return messages[code];
+  if (!fb) return '加载同步功能失败，请检查网络后再试';
+  return `同步出错了（${code || (err && err.message) || '未知原因'}）`;
+}
+
+function setSyncBusy(busy) {
+  els.syncLoginBtn.disabled = busy;
+  els.syncRegisterBtn.disabled = busy;
+  els.syncResetBtn.disabled = busy;
+}
+
+// 点“登录”或“注册新账号”
+async function syncSignIn(register) {
+  const email = els.syncEmail.value.trim();
+  const password = els.syncPassword.value;
+  if (!email || !password) {
+    els.syncError.textContent = '请填写邮箱和密码';
+    return;
+  }
+  els.syncError.textContent = '';
+  setSyncBusy(true);
+  try {
+    await loadFirebase();
+    if (register) await fb.a.createUserWithEmailAndPassword(fb.auth, email, password);
+    else await fb.a.signInWithEmailAndPassword(fb.auth, email, password);
+    // 登录成功后 Firebase 会调用 handleAuthChange，开始同步
+    els.syncPassword.value = '';
+    showToast(register ? '注册成功，已登录' : '已登录，开始同步');
+  } catch (err) {
+    els.syncError.textContent = syncErrorMessage(err);
+  } finally {
+    setSyncBusy(false);
+  }
+}
+
+// 点“忘记密码？”：Firebase 会给这个邮箱发一封重设密码的邮件
+async function handleSyncReset() {
+  const email = els.syncEmail.value.trim();
+  if (!email) {
+    els.syncError.textContent = '先在上面填好注册时用的邮箱，再点“忘记密码”';
+    return;
+  }
+  els.syncError.textContent = '';
+  setSyncBusy(true);
+  try {
+    await loadFirebase();
+    await fb.a.sendPasswordResetEmail(fb.auth, email);
+    showToast('已发送重设密码的邮件，请查收（也看看垃圾邮件）');
+  } catch (err) {
+    els.syncError.textContent = syncErrorMessage(err);
+  } finally {
+    setSyncBusy(false);
+  }
+}
+
+// 点“退出登录”。clearLocal 为 true 时，同时清除这台设备上的记录（云端的不受影响）
+async function handleSyncLogout(clearLocal) {
+  const n = pendingCount();
+  if (n > 0 && !confirm(`还有 ${n} 处改动没传到云端，退出后它们只留在这台设备上，不会出现在其他设备。确定退出吗？`)) return;
+  if (clearLocal && !confirm('确定退出，并清除这台设备上的全部记账记录吗？\n云端的记录不受影响，下次登录会回来。')) return;
+
+  stopListening();
+  saveSyncState(null);
+  try {
+    localStorage.removeItem(SYNC_PENDING_KEY);
+  } catch (err) {
+    // 删不掉也没关系
+  }
+  if (fb) {
+    try {
+      await fb.a.signOut(fb.auth);
+    } catch (err) {
+      console.warn('退出登录失败', err);
+    }
+  }
+  syncUser = null;
+  syncErrorText = '';
+  if (clearLocal) {
+    data = createEmptyData();
+    saveData();
+    resetForm();
+    renderAll();
+  }
+  renderSyncUI();
+  showToast(clearLocal ? '已退出，这台设备上的记录已清除' : '已退出登录');
+}
+
+// ---- 显示同步状态 ----
+
+function renderSyncUI() {
+  const configured = Boolean(syncConfig());
+  els.syncCard.hidden = !configured;
+  const state = loadSyncState();
+  // 这台设备算“已登录”：Firebase 说已登录；或者之前登录过、Firebase 还没连上（比如没网）
+  const loggedIn = configured && (Boolean(syncUser) || (Boolean(state) && !authReady));
+  els.syncLogin.hidden = loggedIn;
+  els.syncInfo.hidden = !loggedIn;
+  els.backupSyncNote.hidden = !loggedIn;
+  els.syncBadge.hidden = !loggedIn;
+  if (!loggedIn) {
+    // 之前登录过、但登录已经失效（比如很久没用）：把邮箱填好，提示重新登录
+    if (state && authReady && !els.syncEmail.value) els.syncEmail.value = state.email;
+    return;
+  }
+
+  els.syncUserEmail.textContent = (syncUser && syncUser.email) || (state && state.email) || '';
+  const n = pendingCount();
+  const waiting = n > 0 ? `，有 ${n} 处改动等联网后上传` : '';
+  let text;
+  let kind; // ok：已同步；busy：同步中；error：出问题
+  if (syncErrorText) {
+    text = `⚠️ ${syncErrorText}${n > 0 ? `（有 ${n} 处改动还没上传）` : ''}`;
+    kind = 'error';
+  } else if (!navigator.onLine) {
+    text = `没联网${waiting}；这台设备上照样能记`;
+    kind = 'error';
+  } else if (!syncUser || firstMergeWaiting || n > 0) {
+    text = n > 0 ? `同步中…（还有 ${n} 处改动）` : '正在连接云端…';
+    kind = 'busy';
+  } else {
+    text = '✓ 已同步';
+    kind = 'ok';
+  }
+  els.syncStatus.textContent = text;
+  els.syncStatus.className = `sync-status ${kind}`;
+  els.syncBadge.textContent = { ok: '☁️ ✓', busy: '☁️ …', error: '☁️ ⚠️' }[kind];
+  els.syncBadge.className = `sync-badge ${kind}`;
+  els.syncBadge.setAttribute('aria-label', `同步状态：${text}`);
+}
+
+// ---------------------------------------------------------
+// 13. 检查网页有没有新版本
 // ---------------------------------------------------------
 // 手机浏览器会把网页文件存起来（缓存），改了代码以后手机上可能一段时间里还是老样子。
 // 所以每次打开时，悄悄去服务器拿一下最新的 index.html，看看里面的版本号（app.js?v=几）。
@@ -2096,7 +2677,7 @@ async function applyUpdate() {
 }
 
 // ---------------------------------------------------------
-// 13. 启动：绑定各种点击事件，第一次画出页面
+// 14. 启动：绑定各种点击事件，第一次画出页面
 // ---------------------------------------------------------
 function init() {
   // 生成付款方式按钮；分类按钮由 resetForm 里的 applyType 生成（支出、收入的分类不一样）
@@ -2175,6 +2756,29 @@ function init() {
   els.aiKey.addEventListener('input', () => {
     els.aiKeyError.textContent = '';
   });
+
+  // 多设备同步
+  els.syncLogin.addEventListener('submit', (event) => {
+    event.preventDefault();
+    syncSignIn(false);
+  });
+  els.syncRegisterBtn.addEventListener('click', () => syncSignIn(true));
+  els.syncResetBtn.addEventListener('click', handleSyncReset);
+  els.syncLogoutBtn.addEventListener('click', () => handleSyncLogout(false));
+  els.syncLogoutClearBtn.addEventListener('click', () => handleSyncLogout(true));
+  els.syncBadge.addEventListener('click', () => showPage('settings'));
+  els.syncLogin.addEventListener('input', () => {
+    els.syncError.textContent = '';
+  });
+  // 网络断了 / 恢复了：更新状态；恢复时把没传上去的补传
+  window.addEventListener('offline', renderSyncUI);
+  window.addEventListener('online', () => {
+    if (loadSyncState() && !fb) startSync();
+    else flushPending();
+  });
+  renderSyncUI();
+  // 这台设备之前登录过同步：自动连上云端
+  if (loadSyncState()) startSync();
 
   // 手机上网页常常在后台放好几天。再次切回来时：
   // 如果表单是空的，把日期更新成今天，并刷新各种“今天 / 本月”的数字

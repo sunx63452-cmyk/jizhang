@@ -97,11 +97,43 @@ button {
   padding: calc(env(safe-area-inset-top) + 12px) 16px 8px;
 }
 
-.topbar h1 {
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   max-width: 560px;
   margin: 0 auto;
+}
+
+.topbar h1 {
+  margin: 0;
   font-size: 24px;
   font-weight: 700;
+}
+
+/* 标题栏右边的同步小云朵 */
+.sync-badge {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.sync-badge.ok {
+  color: var(--income-ink);
+}
+
+.sync-badge.busy {
+  color: var(--text-2);
+}
+
+.sync-badge.error {
+  color: var(--danger-ink);
 }
 
 /* ---------- 4. 主体区域与页面切换 ---------- */
@@ -187,6 +219,7 @@ input[type="text"],
 input[type="number"],
 input[type="date"],
 input[type="password"],
+input[type="email"],
 textarea {
   display: block;
   width: 100%;
@@ -1049,4 +1082,39 @@ textarea {
   font-size: inherit;
   color: var(--accent-ink);
   text-decoration: underline;
+}
+
+/* ---------- 14. 多设备同步 ---------- */
+.sync-user {
+  margin: 0 0 6px;
+  font-size: 15px;
+  word-break: break-all; /* 很长的邮箱也能换行，不会撑出卡片 */
+}
+
+.sync-status {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.sync-status.ok {
+  color: var(--income-ink);
+}
+
+.sync-status.error {
+  color: var(--danger-ink);
+}
+
+.sync-forgot {
+  margin: 10px 0 0;
+  text-align: center;
+}
+
+.sync-tip {
+  margin: 12px 0 0;
+}
+
+/* 危险操作的按钮：红字 */
+.btn-danger {
+  color: var(--danger-ink);
 }

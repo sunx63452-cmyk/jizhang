@@ -16,20 +16,24 @@
   <meta name="apple-mobile-web-app-title" content="记账本">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>记账本</title>
-  <!-- 版本号 ?v=12：
+  <!-- 版本号 ?v=13：
        手机浏览器会把下载过的文件存起来，下次直接用旧的，所以改了代码手机上可能还看到老样子。
        文件名后面加上 ?v=版本号，版本号一变，浏览器就知道这是新文件，会重新下载。
        ★ 每次改完代码，把下面两处 ?v= 后面的数字都加 1（两处要一样）★ -->
   <!-- 引入样式文件（外观都写在 style.css 里） -->
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
   <!-- 引入脚本文件（功能都写在 app.js 里）。
        defer 的意思是：等整个页面的 HTML 读完了再运行脚本，这样脚本里一定能找到页面元素 -->
-  <script src="app.js?v=12" defer></script>
+  <script src="app.js?v=13" defer></script>
 </head>
 <body>
   <!-- ============ 顶部标题栏 ============ -->
   <header class="topbar">
-    <h1 id="page-title">记一笔</h1>
+    <div class="topbar-inner">
+      <h1 id="page-title">记一笔</h1>
+      <!-- 登录同步后显示的小云朵（✓ 已同步 / … 同步中 / ⚠️ 有问题），点它去设置页 -->
+      <button id="sync-badge" class="sync-badge" type="button" hidden></button>
+    </div>
   </header>
 
   <main>
@@ -208,6 +212,40 @@
 
     <!-- ============ 页面 4：设置 ============ -->
     <section id="page-settings" class="page">
+      <!-- 多设备同步：登录同一个账号的设备看到同一份账（数据存在 Firebase 云端）。
+           还没设置好 Firebase 时，app.js 会把整张卡片藏起来 -->
+      <div id="sync-card" class="card" hidden>
+        <h2 class="card-title">☁️ 多设备同步</h2>
+
+        <!-- 没登录时：登录 / 注册 -->
+        <form id="sync-login" novalidate>
+          <p class="hint">登录后，手机、电脑等所有登录同一个账号的设备看到同一份账：这里记一笔，其他设备几秒内自动出现；没网时照样能记，有网后自动补上。</p>
+          <p class="hint">记录会保存在 Firebase（Google 的云数据库，欧洲机房），只有登录这个账号的设备能看到。不登录就和以前一样，只存在这台设备上。</p>
+          <label class="field">
+            <span class="field-label">邮箱</span>
+            <input id="sync-email" type="email" inputmode="email" autocomplete="username"
+                   autocapitalize="off" spellcheck="false" placeholder="比如：name@gmail.com">
+          </label>
+          <label class="field">
+            <span class="field-label">密码（至少 6 位）</span>
+            <input id="sync-password" type="password" autocomplete="current-password">
+          </label>
+          <p id="sync-error" class="form-error" role="alert"></p>
+          <button id="sync-login-btn" class="btn" type="submit">登录</button>
+          <button id="sync-register-btn" class="btn btn-secondary" type="button">注册新账号</button>
+          <p class="hint sync-forgot"><button id="sync-reset-btn" class="link-btn" type="button">忘记密码？</button></p>
+        </form>
+
+        <!-- 登录后：账号、同步状态、退出 -->
+        <div id="sync-info" hidden>
+          <p class="sync-user">已登录：<b id="sync-user-email"></b></p>
+          <p id="sync-status" class="sync-status" role="status"></p>
+          <button id="sync-logout-btn" class="btn btn-secondary" type="button">退出登录（保留本机记录）</button>
+          <button id="sync-logout-clear-btn" class="btn btn-secondary btn-danger" type="button">退出并清除本机记录</button>
+          <p class="hint sync-tip">在别人的手机或电脑上用完，记得点“退出并清除”。</p>
+        </div>
+      </div>
+
       <form id="settings-form" class="card" novalidate>
         <h2 class="card-title">SG银行卡一年预算</h2>
         <p class="hint">从开始日期起算一整年。填上这一年卡里准备花的总金额，统计页会用它减去这一年里用“SG银行卡”付的所有支出，再加上别人转进这张卡的收入，算出还剩多少、平均每月还能花多少。</p>
@@ -259,7 +297,9 @@
 
       <div class="card">
         <h2 class="card-title">备份数据</h2>
-        <p class="hint">记账数据只保存在这台手机的这个浏览器里，不会上传到任何地方。清除浏览器数据、换手机都会让记录消失，所以记得定期导出备份。</p>
+        <p class="hint">没登录同步时，记账数据只保存在这台手机的这个浏览器里，不会上传到任何地方。清除浏览器数据、换手机都会让记录消失，所以记得定期导出备份。</p>
+        <!-- 登录同步后才显示 -->
+        <p id="backup-sync-note" class="hint" hidden>已登录同步：记录也保存在云端，换手机后登录同一个账号就能找回。备份文件仍然有用，比如误删了想找回以前的样子。</p>
         <p id="record-count" class="hint"></p>
 
         <button id="export-btn" class="btn" type="button">下载备份文件</button>

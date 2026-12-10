@@ -69,6 +69,25 @@
 
 AI 密钥和汇率不会同步，只留在各自的设备上。
 
+### Firebase 项目的设置（已经设好了，换一个 Firebase 项目时才用得到）
+
+1. 在 <https://console.firebase.google.com> 创建项目，添加“网页应用（</>）”，把显示的 `firebaseConfig` 6 项填进 `app.js` 里的 `FIREBASE_CONFIG`
+2. Authentication → 登录方法 → 启用“电子邮件/密码”
+3. Firestore Database → 创建数据库（生产模式），在“规则”页换成下面这段并发布。意思是：每个账号只能读写 `users/{自己的账号编号}` 下面的数据
+
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}
+```
+
+`firebaseConfig` 里的这些值不是密码，写在网页代码里没关系，安全靠上面的规则保证。
+
 ## 数据存在哪里？
 
 **没登录同步时**，所有记录只保存在**你手机浏览器的 localStorage** 里，不会上传到任何服务器（填了 API 密钥用 AI 识别时，只发送那一次输入的内容，见上面）。这也意味着：

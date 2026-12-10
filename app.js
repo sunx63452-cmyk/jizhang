@@ -2097,8 +2097,15 @@ function saveAiSelected() {
 
 // Firebase 项目的配置（Firebase 网站 → 项目设置 → 你的应用 里能看到）。
 // 这些不是密码，写在网页代码里没关系，安全靠 Firestore 的规则保证。
-// 是 null 时表示还没设置，设置页就不显示同步卡片
-const FIREBASE_CONFIG = null;
+// 改成 null 的话，设置页就不显示同步卡片（回到只存本机）
+const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyBIf1MnbdifY22f7_FBO-WDy2p4wIJnp4E',
+  authDomain: 'jizhang-ac2f0.firebaseapp.com',
+  projectId: 'jizhang-ac2f0',
+  storageBucket: 'jizhang-ac2f0.firebasestorage.app',
+  messagingSenderId: '435630369997',
+  appId: '1:435630369997:web:b40261e47f5b79b74f0d84',
+};
 // Firebase 官方提供的网页版工具包（Google 自己的网址），只有登录同步时才下载
 const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/13.5.0/';
 const SYNC_STATE_KEY = 'jizhang-sync';           // 这台设备登录的账号和同步进度
@@ -2499,7 +2506,8 @@ function syncErrorMessage(err) {
     'auth/admin-restricted-operation': '这个记账本不开放注册新账号',
     'auth/operation-not-allowed': 'Firebase 里还没启用“电子邮件/密码”登录',
     'auth/user-disabled': '这个账号已被停用',
-    'permission-denied': '云端拒绝访问：请检查 Firestore 的安全规则',
+    'permission-denied': '云端拒绝访问：请检查 Firestore 的安全规则，改好后刷新页面',
+    'not-found': '云端还没有数据库：请在 Firebase 里创建 Firestore Database，建好后刷新页面',
     unavailable: '连不上云端，有网后会自动重试',
     unauthenticated: '登录已失效，请重新登录',
   };

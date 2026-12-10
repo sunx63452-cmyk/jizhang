@@ -80,7 +80,7 @@ const TYPE_CODES = Object.keys(TYPE_TEXT); // ['expense', 'income']
 // 记收入时也用这个列表，意思变成“钱收到了哪个账户”
 const PAYMENTS = ['SG银行卡', '微信支付', 'VISA卡'];
 
-// 需要算“一年预算”的那张卡：SG（法国兴业银行）的卡
+// 需要算预算的那张卡：SG（法国兴业银行）的卡
 const BANK_CARD = 'SG银行卡';
 
 // 旧版本用过的付款方式名字 → 现在的名字。
@@ -251,7 +251,9 @@ const els = {
   aiKeyError: document.getElementById('ai-key-error'),
   aiKeyDelete: document.getElementById('ai-key-delete'),
   bankStart: document.getElementById('bank-start'),
+  bankEnd: document.getElementById('bank-end'),
   bankEndHint: document.getElementById('bank-end-hint'),
+  bankQuick: document.getElementById('bank-quick'),
   bankInitial: document.getElementById('bank-initial'),
   settingsError: document.getElementById('settings-error'),
   recordCount: document.getElementById('record-count'),
@@ -446,7 +448,8 @@ function showToast(message) {
 //   （type 是 'expense' 支出 或 'income' 收入；
 //    amount 是这笔钱原本的金额，currency 说明它是欧元 'EUR' 还是人民币 'CNY'；
 //    payment 对支出来说是“付款方式”，对收入来说是“钱收到了哪里”）
-//   settings: { bankStart: "2026-12-09", bankInitial: 12000 }
+//   settings: { bankStart: "2026-12-09", bankEnd: "2027-06-30", bankInitial: 12000 }
+//   （SG 银行卡预算：从 bankStart 到 bankEnd 这段时间，卡里准备花 bankInitial 欧元）
 // }
 
 // 一份空白数据
@@ -454,7 +457,7 @@ function createEmptyData() {
   return {
     version: 1,
     records: [],
-    settings: { bankStart: todayString(), bankInitial: 0 },
+    settings: { bankStart: todayString(), bankEnd: bankEndDate(todayString()), bankInitial: 0 },
   };
 }
 
@@ -508,9 +511,12 @@ function normalizeData(obj) {
   const records = obj.records.map((r, i) => normalizeRecord(r, i, usedIds));
 
   const s = obj.settings || {};
+  // 预算开始日期。旧版本存的是“年份”（bankYear），没有开始日期，这时就用今天
+  const bankStart = isDateString(s.bankStart) ? s.bankStart : todayString();
   const settings = {
-    // 预算开始日期。旧版本存的是“年份”（bankYear），没有开始日期，这时就用今天
-    bankStart: isDateString(s.bankStart) ? s.bankStart : todayString(),
+    bankStart,
+    // 结束日期。第 14 版以前只能整整一年，没存结束日期，这时就按一年算（和以前一样）
+    bankEnd: validBankEnd(bankStart, s.bankEnd),
     bankInitial: Number.isFinite(s.bankInitial) && s.bankInitial >= 0 ? s.bankInitial : 0,
   };
   return { version: 1, records, settings };
@@ -1119,28 +1125,61 @@ function renderBreakdownRow(name, amount, total, currency) {
   return row;
 }
 
-// 预算期的最后一天 = 开始日期加一年、再减一天。
-// 比如 2026-12-09 开始，就到 2027-12-08 结束，正好一年
-function bankEndDate(startStr) {
+// 一个月平均有几天（一年 365.25 天 ÷ 12），用来把“每天能花多少”换算成“每月能花多少”
+const AVG_MONTH_DAYS = 365.25 / 12;
+
+// 从开始日期起 N 个月的最后一天 = 开始日期加 N 个月、再减一天。
+// 比如 2026-12-09 开始，一年（12 个月）就到 2027-12-08 结束；3 个月就到 2027-03-08
+function bankEndDate(startStr, months = 12) {
   const start = parseDate(startStr);
-  // 日期“减一天”交给 JavaScript 自动处理，跨月、跨年、2 月 29 日都不用操心
-  const end = new Date(start.getFullYear() + 1, start.getMonth(), start.getDate() - 1);
-  return dateToString(end);
+  const y = start.getFullYear();
+  const m = start.getMonth() + months; // 加完 N 个月是哪个月（超过 12 月 JavaScript 会自动进到下一年）
+  const d = start.getDate();
+  // 那个月没有这一天时（比如 11月30日 加 3 个月是“2月30日”），就到那个月的最后一天结束。
+  // new Date(年, 月 + 1, 0) 是“下个月的第 0 天”，也就是这个月的最后一天
+  const lastDay = new Date(y, m + 1, 0).getDate();
+  if (d > lastDay) return dateToString(new Date(y, m, lastDay));
+  // 平常情况：“减一天”交给 JavaScript 自动处理，跨月、跨年都不用操心
+  return dateToString(new Date(y, m, d - 1));
 }
 
-// 从开始日期到今天，已经过了几个“整月”。
-// 比如从 12 月 9 日开始：到 1 月 8 日还算 0 个整月，到 1 月 9 日就是 1 个整月
-function fullMonthsSince(startStr, today) {
-  const start = parseDate(startStr);
-  let months = (today.getFullYear() - start.getFullYear()) * 12 + (today.getMonth() - start.getMonth());
-  if (today.getDate() < start.getDate()) months -= 1; // 这个月还没到开始的那一天
-  return months;
+// 检查结束日期：格式不对、没有、或者早于开始日期时，按“开始日期起一年”算
+function validBankEnd(startStr, endStr) {
+  return isDateString(endStr) && endStr >= startStr ? endStr : bankEndDate(startStr);
 }
 
-// 计算 SG 银行卡一年预算的各项数字
+// 两个日期之间差几天："2026-12-09" 到 "2026-12-10" 是 1 天。
+// 用 Math.round 是因为夏令时那天只有 23 或 25 个小时，直接除会差一点点
+function daysBetween(fromStr, toStr) {
+  return Math.round((parseDate(toStr) - parseDate(fromStr)) / 86400000);
+}
+
+// 向下取整到分（比如 12.349 → 12.34）。加一个极小的数，免得 12.35 在电脑里变成 12.3499999 被算成 12.34
+function floorCents(value) {
+  return Math.floor(value * 100 + 1e-6) / 100;
+}
+
+// 预算期有多长，写成中文，比如：
+//   “一共 365 天，正好一年”“一共 181 天，正好 6 个月”（结束日期正好是整月时）
+//   “一共 203 天，约 6.7 个月”（不是整月时）；不到一个月就只写天数
+function describePeriod(startStr, endStr) {
+  const days = daysBetween(startStr, endStr) + 1;
+  const months = days / AVG_MONTH_DAYS;
+  // 看看是不是正好几个整月：只要试估算值附近的几个数就行
+  const guess = Math.round(months);
+  for (const n of [guess - 1, guess, guess + 1]) {
+    if (n >= 1 && bankEndDate(startStr, n) === endStr) {
+      if (n % 12 === 0) return `一共 ${days} 天，正好${n === 12 ? '一' : ` ${n / 12} `}年`;
+      return `一共 ${days} 天，正好 ${n} 个月`;
+    }
+  }
+  if (months < 1) return `一共 ${days} 天`;
+  return `一共 ${days} 天，约 ${Math.round(months * 10) / 10} 个月`;
+}
+
+// 计算 SG 银行卡预算的各项数字
 function calcBank() {
-  const { bankStart, bankInitial } = data.settings;
-  const bankEnd = bankEndDate(bankStart);
+  const { bankStart, bankEnd, bankInitial } = data.settings;
 
   // 预算期内（开始日期 ～ 结束日期）所有和 SG 银行卡有关的记录：用它付的支出、转进它的收入。
   // 日期都是 "2026-12-09" 这种格式，可以直接像比较文字一样比大小
@@ -1158,18 +1197,24 @@ function calcBank() {
   // 还剩 = 初始金额 − 花掉的 + 转进来的
   const remaining = (toCents(bankInitial) - toCents(used) + toCents(received)) / 100;
 
-  // 一年分成 12 个“预算月”，每个都从开始日期的那一天算起（比如每月 9 号）。
-  // 算一下还剩几个预算月（包括现在这个）
+  // 预算期一共几天、还剩几天（今天也算一天）
+  const totalDays = daysBetween(bankStart, bankEnd) + 1;
   const today = todayString();
-  let monthsLeft;
-  if (today < bankStart) monthsLeft = 12;      // 还没开始：整整 12 个月
-  else if (today > bankEnd) monthsLeft = 0;    // 已经结束：0 个月
-  else monthsLeft = 12 - fullMonthsSince(bankStart, new Date());
+  const started = today >= bankStart;
+  let daysLeft;
+  if (!started) daysLeft = totalDays;                       // 还没开始：整段都还在
+  else if (today > bankEnd) daysLeft = 0;                   // 已经结束
+  else daysLeft = daysBetween(today, bankEnd) + 1;          // 进行中：从今天到结束日
 
-  // 平均每月还能花多少（没有剩余月份时不算）
-  const perMonth = monthsLeft > 0 ? Math.floor((remaining / monthsLeft) * 100) / 100 : null;
+  // 平均每天还能花多少 = 还剩 ÷ 剩下的天数；每月 = 每天 × 一个月的平均天数（30.44）。
+  // 这样不管预算期是几个月还是一年都能算（已经结束时不算）
+  const perDay = daysLeft > 0 ? floorCents(remaining / daysLeft) : null;
+  const perMonth = daysLeft > 0 ? floorCents((remaining / daysLeft) * AVG_MONTH_DAYS) : null;
 
-  return { bankStart, bankEnd, bankInitial, used, received, cnyUsed, cnyReceived, remaining, monthsLeft, perMonth };
+  return {
+    bankStart, bankEnd, bankInitial, used, received, cnyUsed, cnyReceived, remaining,
+    totalDays, daysLeft, started, perDay, perMonth,
+  };
 }
 
 // 画出 SG 银行卡的预算卡片
@@ -1177,9 +1222,11 @@ function renderBankCard() {
   const bank = calcBank();
   const box = els.bankBody;
   box.innerHTML = '';
-  els.bankTitle.textContent = `💳 ${BANK_CARD} · 一年预算`;
-  // 预算期，比如“2026年12月9日 – 2027年12月8日”
-  box.append(el('p', 'hint', `${formatFullDate(bank.bankStart)} – ${formatFullDate(bank.bankEnd)}`));
+  els.bankTitle.textContent = `💳 ${BANK_CARD} · 预算`;
+  // 预算期，比如“2026年12月9日 – 2027年6月30日（共 204 天）”。“（共 204 天）”不要从中间断开
+  const period = el('p', 'hint', `${formatFullDate(bank.bankStart)} – ${formatFullDate(bank.bankEnd)}`);
+  period.append(el('span', 'nowrap', `（共 ${bank.totalDays} 天）`));
+  box.append(period);
 
   // 用 SG 卡记成人民币的支出 / 收入没算进预算，提醒一下（没有就是 null）
   const cnyParts = [];
@@ -1214,12 +1261,15 @@ function renderBankCard() {
     statTile('已用', formatEuro(bank.used)),
     statTile('还剩', formatEuro(bank.remaining), true, bank.remaining < 0)
   );
+  // 剩下不到 31 天时，“每月”没什么意义，改成显示“每天”
+  const byDay = bank.daysLeft > 0 && bank.daysLeft < 31;
+  const perLabel = byDay ? '平均每天还能花' : '平均每月还能花';
   if (bank.remaining < 0) {
-    grid.append(statTile('平均每月还能花', '已超支', true, true));
-  } else if (bank.monthsLeft > 0) {
-    grid.append(statTile('平均每月还能花', formatEuro(bank.perMonth), true));
+    grid.append(statTile(perLabel, '已超支', true, true));
+  } else if (bank.daysLeft > 0) {
+    grid.append(statTile(perLabel, formatEuro(byDay ? bank.perDay : bank.perMonth), true));
   } else {
-    grid.append(statTile('平均每月还能花', '预算期已结束', true));
+    grid.append(statTile(perLabel, '预算期已结束', true));
   }
   box.append(grid);
   if (receivedNote) box.append(receivedNote);
@@ -1235,7 +1285,8 @@ function renderBankCard() {
   box.append(meter);
 
   let meterText = `已用 ${Math.round(usedShare * 100)}%`;
-  if (bank.monthsLeft > 0) meterText += ` · 离结束还有 ${bank.monthsLeft} 个月（含当前月）`;
+  if (!bank.started) meterText += ` · 还没开始，一共 ${bank.totalDays} 天`;
+  else if (bank.daysLeft > 0) meterText += ` · 离结束还有 ${bank.daysLeft} 天（含今天）`;
   box.append(el('p', 'meter-text', meterText));
 
   // 超支时用图标 + 文字提醒（不只靠红色）
@@ -1262,6 +1313,7 @@ function statTile(label, value, big = false, negative = false) {
 // 把当前设置填进设置页的输入框
 function renderSettings() {
   els.bankStart.value = data.settings.bankStart;
+  els.bankEnd.value = data.settings.bankEnd;
   updateBankEndHint();
   els.bankInitial.value = data.settings.bankInitial > 0 ? String(data.settings.bankInitial) : '';
   els.settingsError.textContent = '';
@@ -1287,20 +1339,46 @@ async function handleRateRefresh() {
   showToast(ok ? `汇率已更新：1 € = ${rateInfo.rate.toFixed(4)} ¥` : '获取汇率失败，请检查网络');
 }
 
-// 在开始日期下面显示“到哪天结束”，选日期时会马上更新
+// 在结束日期下面显示预算期一共多长，选日期时会马上更新
 function updateBankEndHint() {
   const start = els.bankStart.value;
-  els.bankEndHint.textContent = isDateString(start)
-    ? `到 ${formatFullDate(bankEndDate(start))} 结束，正好一年`
-    : '';
+  const end = els.bankEnd.value;
+  const wrong = isDateString(start) && isDateString(end) && end < start;
+  els.bankEndHint.classList.toggle('warn', wrong);
+  if (!isDateString(start) || !isDateString(end)) els.bankEndHint.textContent = '';
+  else if (wrong) els.bankEndHint.textContent = '⚠️ 结束日期早于开始日期';
+  else els.bankEndHint.textContent = describePeriod(start, end);
+}
+
+// 点“3 个月 / 半年 / 1 年”：从开始日期算起，自动填好结束日期
+function handleBankQuick(event) {
+  const btn = event.target.closest('[data-months]');
+  if (!btn) return;
+  const start = els.bankStart.value;
+  if (!isDateString(start)) {
+    els.settingsError.textContent = '请先选择开始日期';
+    return;
+  }
+  els.settingsError.textContent = '';
+  els.bankEnd.value = bankEndDate(start, Number(btn.dataset.months));
+  updateBankEndHint();
 }
 
 // 点“保存设置”时运行
 function handleSettingsSubmit(event) {
   event.preventDefault();
   const start = els.bankStart.value;
+  const end = els.bankEnd.value;
   if (!isDateString(start)) {
     els.settingsError.textContent = '请选择开始日期';
+    return;
+  }
+  if (!isDateString(end)) {
+    els.settingsError.textContent = '请选择结束日期';
+    return;
+  }
+  if (end < start) {
+    els.settingsError.textContent = '结束日期不能早于开始日期';
     return;
   }
   // 初始金额可以不填（当作 0）
@@ -1313,6 +1391,7 @@ function handleSettingsSubmit(event) {
 
   const before = { ...data.settings }; // 先记下旧设置，保存失败时恢复
   data.settings.bankStart = start;
+  data.settings.bankEnd = end;
   data.settings.bankInitial = initial;
   if (!saveData()) {
     data.settings = before;
@@ -2414,12 +2493,15 @@ function handleSettingsSnapshot(snap) {
   }
   const s = snap.data();
   if (!isDateString(s.bankStart) || !Number.isFinite(s.bankInitial) || s.bankInitial < 0) return;
-  if (s.bankStart === data.settings.bankStart && s.bankInitial === data.settings.bankInitial) return;
-  data.settings = { bankStart: s.bankStart, bankInitial: s.bankInitial };
+  // 旧版本（第 13 版）传上来的设置没有结束日期，按一年算
+  const cloud = { bankStart: s.bankStart, bankEnd: validBankEnd(s.bankStart, s.bankEnd), bankInitial: s.bankInitial };
+  const local = data.settings;
+  if (cloud.bankStart === local.bankStart && cloud.bankEnd === local.bankEnd && cloud.bankInitial === local.bankInitial) return;
+  data.settings = cloud;
   saveData();
   renderStats();
   // 用户正在设置页填写时不打断，免得填到一半被改掉
-  if (document.activeElement !== els.bankStart && document.activeElement !== els.bankInitial) renderSettings();
+  if (![els.bankStart, els.bankEnd, els.bankInitial].includes(document.activeElement)) renderSettings();
 }
 
 // ---- 本机 → 云端 ----
@@ -2458,6 +2540,7 @@ async function flushPending() {
       if (sendSettings) {
         batch.set(settingsDoc(), {
           bankStart: data.settings.bankStart,
+          bankEnd: data.settings.bankEnd,
           bankInitial: data.settings.bankInitial,
           updatedAt: f.serverTimestamp(),
         });
@@ -2735,9 +2818,12 @@ function init() {
 
   // 设置、导出、导入
   els.settingsForm.addEventListener('submit', handleSettingsSubmit);
-  // 选了开始日期就马上更新结束日期（有的手机只触发 change，有的只触发 input，所以两个都听）
-  els.bankStart.addEventListener('input', updateBankEndHint);
-  els.bankStart.addEventListener('change', updateBankEndHint);
+  // 选了日期就马上更新“一共多少天”（有的手机只触发 change，有的只触发 input，所以两个都听）
+  [els.bankStart, els.bankEnd].forEach((input) => {
+    input.addEventListener('input', updateBankEndHint);
+    input.addEventListener('change', updateBankEndHint);
+  });
+  els.bankQuick.addEventListener('click', handleBankQuick);
   els.rateBtn.addEventListener('click', handleRateRefresh);
   els.exportBtn.addEventListener('click', exportData);
   els.shareBtn.hidden = !canShareFiles();

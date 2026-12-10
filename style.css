@@ -319,6 +319,27 @@ textarea {
   color: var(--text-2);
 }
 
+/* 说明里有问题时（比如结束日期早于开始日期）用警示色 */
+.field-note.warn {
+  color: var(--danger-ink);
+}
+
+/* 预算结束日期下面那一排“快速设成：3 个月 · 半年 · 1 年” */
+.bank-end-field {
+  margin-bottom: 8px;
+}
+
+.bank-quick {
+  margin: 0 0 18px;
+  font-size: 14px;
+  color: var(--text-2);
+  line-height: 1.9; /* 小屏上换行时，两行按钮不挤在一起 */
+}
+
+.bank-quick .link-btn {
+  padding: 4px 6px; /* 点起来更容易 */
+}
+
 input:focus,
 textarea:focus {
   outline: 2px solid var(--accent);
@@ -790,13 +811,20 @@ input.amount-input {
 }
 
 .stat-value {
-  font-size: 20px;
+  /* 字号跟着屏幕宽度变：小屏手机（比如 iPhone SE）上自动变小，
+     “€12,345.67”这样的金额也能放在一行，不会把最后一个数字挤到下一行 */
+  font-size: min(20px, 5.2vw);
   font-weight: 600;
-  word-break: break-all;
+  white-space: nowrap;
 }
 
 .stat-value.big {
-  font-size: 26px;
+  font-size: min(26px, 6.2vw);
+}
+
+/* 不要从中间断开的一小段文字，比如“（共 181 天）” */
+.nowrap {
+  white-space: nowrap;
 }
 
 .stat-value.negative {

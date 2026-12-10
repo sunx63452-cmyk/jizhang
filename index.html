@@ -16,15 +16,15 @@
   <meta name="apple-mobile-web-app-title" content="记账本">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>记账本</title>
-  <!-- 版本号 ?v=13：
+  <!-- 版本号 ?v=14：
        手机浏览器会把下载过的文件存起来，下次直接用旧的，所以改了代码手机上可能还看到老样子。
        文件名后面加上 ?v=版本号，版本号一变，浏览器就知道这是新文件，会重新下载。
        ★ 每次改完代码，把下面两处 ?v= 后面的数字都加 1（两处要一样）★ -->
   <!-- 引入样式文件（外观都写在 style.css 里） -->
-  <link rel="stylesheet" href="style.css?v=13">
+  <link rel="stylesheet" href="style.css?v=14">
   <!-- 引入脚本文件（功能都写在 app.js 里）。
        defer 的意思是：等整个页面的 HTML 读完了再运行脚本，这样脚本里一定能找到页面元素 -->
-  <script src="app.js?v=13" defer></script>
+  <script src="app.js?v=14" defer></script>
 </head>
 <body>
   <!-- ============ 顶部标题栏 ============ -->
@@ -203,7 +203,7 @@
         <div id="income-body"></div>
       </div>
 
-      <!-- SG 银行卡一年预算 -->
+      <!-- SG 银行卡预算 -->
       <div class="card">
         <h2 id="bank-title" class="card-title">SG银行卡</h2>
         <div id="bank-body"></div>
@@ -247,15 +247,26 @@
       </div>
 
       <form id="settings-form" class="card" novalidate>
-        <h2 class="card-title">SG银行卡一年预算</h2>
-        <p class="hint">从开始日期起算一整年。填上这一年卡里准备花的总金额，统计页会用它减去这一年里用“SG银行卡”付的所有支出，再加上别人转进这张卡的收入，算出还剩多少、平均每月还能花多少。</p>
+        <h2 class="card-title">SG银行卡预算</h2>
+        <p class="hint">选好开始和结束日期，可以是一个学期、几个月或一年。填上这段时间卡里准备花的总金额，统计页会用它减去这段时间里用“SG银行卡”付的所有支出，再加上别人转进这张卡的收入，算出还剩多少、平均每月（快结束时是每天）还能花多少。</p>
 
         <label class="field">
           <span class="field-label">开始日期</span>
           <input id="bank-start" type="date">
-          <!-- 结束日期由 app.js 根据开始日期自动算出来，显示在这里 -->
+        </label>
+
+        <label class="field bank-end-field">
+          <span class="field-label">结束日期</span>
+          <input id="bank-end" type="date">
+          <!-- 预算期一共多少天，由 app.js 算出来显示在这里 -->
           <span id="bank-end-hint" class="field-note"></span>
         </label>
+        <!-- 快捷按钮：从开始日期算起，自动填好结束日期 -->
+        <p id="bank-quick" class="bank-quick">快速设成：
+          <button class="link-btn" type="button" data-months="3">3 个月</button> ·
+          <button class="link-btn" type="button" data-months="6">半年</button> ·
+          <button class="link-btn" type="button" data-months="12">1 年</button>
+        </p>
 
         <label class="field">
           <span class="field-label">初始金额（€）</span>
